@@ -60,6 +60,9 @@ struct Ring {
     double lo = 0, hi = 0, avg = 0;        // 讀取時緩衝量的低點／高點／平均（都慢慢變）
     double dr = 0;                         // 目前的速度差（ratio - 1）
     size_t extra = 0;                      // 斷過就多存一點
+    double margin = 48.0;                  // 讀取時至少多留幾個樣本（耳機「最低延遲」時會調小）
+    double safety = 1.0;                   // 兩邊區塊時間一樣時多留一個寫入區塊（0＝不留，延遲最低）
+    double clean = 0;                      // 多久沒斷了（秒）：一直沒斷就慢慢把多存的還回來（延遲回到最低）
     std::mutex m;
     explicit Ring(size_t c = 1 << 16) : buf(c, 0.f), cap(c) {}
     void clear() {
@@ -79,7 +82,7 @@ struct Ring {
     // 兩邊區塊時間剛好一樣（低點高點差不多）時，再多留一個寫入區塊（兩邊順序對調時才不會斷）
     double floor_target(size_t mcount) const {
         double spread = hi - lo;
-        return (double)mcount + 48.0 + (double)extra + std::max(0.0, (double)wmax - spread);
+        return (double)mcount + margin + (double)extra + safety * std::max(0.0, (double)wmax - spread);
     }
     void drop_to(size_t keep) {
         if (n <= keep) return;
@@ -91,7 +94,7 @@ struct Ring {
         std::lock_guard<std::mutex> g(m);
         const double dt = (double)mcount / SR;
         if (!primed) {
-            double S = std::max((double)target, (double)mcount + 48.0 + (double)extra + (double)wmax);
+            double S = std::max((double)target, (double)mcount + margin + (double)extra + safety * (double)wmax);
             if ((double)n < S) { std::fill(out, out + mcount, 0.f); return; }
             primed = true; fade_in = true;   // 重新開始：慢慢淡入，不會「啵」一下
             if ((double)n > S) drop_to((size_t)S);   // 開始時存太多：先跳掉（這時還沒出聲），不用之後慢慢追
@@ -105,8 +108,11 @@ struct Ring {
             underruns++;
             primed = false;
             extra = std::min<size_t>(extra + EXTRA_STEP, 1536);
+            clean = 0;
             return;
         }
+        clean += dt;
+        if (clean > 5.0 && extra > 0) { extra -= std::min<size_t>(extra, 32); clean = 0; }
         double S = std::max((double)target, floor_target(mcount));
         if ((double)n > 4.0 * S + 2.0 * (double)wmax + (double)mcount) {   // 累積太多（裝置卡住後一次湧進來）：跳過
             drop_to((size_t)S);
@@ -157,6 +163,7 @@ struct Engine {
     std::vector<std::pair<std::string, double>> pending;
     double g_inp = 1, g_mon = 1, g_dry = 0, g_out = 1, g_bgm = 0.8;
     double g_master = 1;   // 總音量：直播、錄音、耳機一起（三個永遠一樣大）
+    double mon_lat = 0.5;  // 耳機延遲：0＝最低延遲（可能偶爾啵）～1＝最穩（只影響不同聲卡時的耳機）
     double g_monbgm = 1;   // 只有耳機裡的伴奏大小（方便抓節拍），直播和錄音不變
     double g_monrv = 1;    // 只有耳機裡的混響大小（混響會拖拍，可以自己聽小一點），直播和錄音不變
     bool bgm_on = true;
@@ -207,6 +214,8 @@ struct Engine {
     std::atomic<double> in_clip{0};
     std::atomic<long> xruns{0}, errors{0};
     double latency_ms = 0;
+    double mon_fill = 0;       // 耳機對時緩衝平均存了幾個樣本（算即時延遲用）
+    double lat_fixed = 0;      // 延遲裡固定的部分（收音＋耳機裝置＋處理）
     std::chrono::steady_clock::time_point t_start;
 
     // 錄音／回放
@@ -256,6 +265,11 @@ struct Engine {
         else if (k == "g_out") g_out = v;
         else if (k == "g_master") g_master = v;
         else if (k == "g_monbgm") g_monbgm = v;
+        else if (k == "g_monlat") {
+            double nv = std::max(0.0, std::min(1.0, v));
+            if (nv < mon_lat - 0.05) mon_target = (size_t)block * 2;   // 往「最快」拉：之前為了穩多留的先拿掉
+            mon_lat = nv;
+        }
         else if (k == "g_monrv") g_monrv = v;
         else if (k == "g_bgm") g_bgm = v;
         else if (k == "bgm_on") bgm_on = v > 0.5;
@@ -489,7 +503,11 @@ struct Engine {
         Engine* e = (Engine*)d->pUserData;
         float* o = (float*)out;
         if (e->cable_tmp.size() < frames) { std::memset(out, 0, sizeof(float) * 2 * frames); return; }
-        size_t need = std::max<size_t>(e->mon_target, (size_t)frames + (size_t)e->block);
+        // 耳機延遲：拉桿越低，對時緩衝留越少（嘴巴→耳朵越快）
+        const double ml = e->mon_lat;
+        for (Ring* rg : {&e->mon_ring_l, &e->mon_ring_r}) { rg->margin = 8.0 + ml * 88.0; rg->safety = ml; }
+        size_t need = ml < 0.5 ? (size_t)frames
+                               : std::max<size_t>(e->mon_target, (size_t)frames + (size_t)e->block);
         long before = e->mon_ring_l.underruns;
         e->mon_ring_l.read(e->sep_l.data() + 8192, frames, need);
         e->mon_ring_r.read(e->sep_r.data() + 8192, frames, need);
@@ -497,6 +515,7 @@ struct Engine {
             e->mon_underruns++;
             if (e->mon_target < (size_t)e->block * 12) e->mon_target += e->block;
         }
+        e->mon_fill = e->mon_ring_l.avg;
         for (ma_uint32 i = 0; i < frames; i++) { o[2 * i] = e->sep_l[8192 + i]; o[2 * i + 1] = e->sep_r[8192 + i]; }
     }
     static void cable_cb(ma_device* d, void* out, const void*, ma_uint32 frames) {
@@ -643,6 +662,10 @@ struct Engine {
             : (double)main_dev.playback.internalPeriodSizeInFrames * std::max<ma_uint32>(1, main_dev.playback.internalPeriods);
         double shifter = Tuner::SHIFT_LAT;
         double rt = cap_frames + play_frames + block + shifter;
+        lat_fixed = cap_frames + block + shifter + (sep_mode
+            ? (double)mon_dev.playback.internalPeriodSizeInFrames * std::max<ma_uint32>(1, mon_dev.playback.internalPeriods)
+            : (double)main_dev.playback.internalPeriodSizeInFrames * std::max<ma_uint32>(1, main_dev.playback.internalPeriods));
+        mon_fill = sep_mode ? (double)mon_target : 0.0;
         latency_ms = rt * 1000.0 / SR;
         bgm_comp = (long)rt;
 
@@ -741,6 +764,7 @@ PAPA_API void papa_status(double* o) {
     o[20] = (double)e.bgm_target * 1000.0 / SR;
     o[21] = e.sep_mode ? 1 : 0;
     o[22] = (double)e.mon_underruns;
+    o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 
 PAPA_API void papa_rec_start() { Engine& e = E(); e.playing = false; e.rec_n = 0; e.recording = true; }

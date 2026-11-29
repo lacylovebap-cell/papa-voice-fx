@@ -200,6 +200,11 @@ class Engine:
         return int(self._st()[22])
 
     @property
+    def mon_latency_ms(self):
+        """耳機現在的延遲（嘴巴→耳朵，估計，會跟著緩衝即時變）。"""
+        return self._st()[23]
+
+    @property
     def latency_ms(self):
         return self._st()[9]
 

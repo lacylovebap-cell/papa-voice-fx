@@ -311,6 +311,7 @@ class App:
         # 舊設定的耳機音量會讓人聲突然大很多，所以換版時先調回 100%。
         # 第 44 版起：直播、錄音、耳機三個永遠一樣大。要一起變大聲用「總音量」；耳機只能調小（最多 100%）。
         self.g_master = self.var("g_master", 100, D)
+        self.g_monlat = self.var("g_monlat", 50, D)      # 耳機延遲：0＝最低延遲～100＝最穩（只在麥克風、耳機不同聲卡時有用）
         self.g_monbgm = self.var("g_monbgm", 100, D)    # 只有耳機裡的伴奏（抓節拍用），直播和錄音不變
         self.g_monrv = self.var("g_monrv", 100, D)
         self.oc_visible_var = self.var("oneclick_visible", "")          # 一鍵區要顯示哪些按鈕
@@ -575,6 +576,17 @@ class App:
         vl.pack(side="left")
         self.g_monbgm._fmt = (vl, "{:.0f}%")
         self.button(mr, "↺", lambda: (self.g_monbgm.set(100), self.apply()), size=8).pack(side="left")
+        lr = tk.Frame(box, bg=C_CARD)
+        lr.grid(row=10, column=1, columnspan=4, sticky="w", pady=(4, 0))
+        self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
+        self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
+        ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=140,
+                  command=lambda v: self.apply()).pack(side="left", padx=(4, 2))
+        self.label(lr, "最穩", 8, C_SUB).pack(side="left")
+        self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8).pack(side="left", padx=(4, 0))
+        self.lbl_monlat = self.label(lr, "", 9, C_YELLOW, True)
+        self.lbl_monlat.pack(side="left", padx=(10, 0))
+        self.label(lr, "唱歌嘴巴打結就往「最快」拉；開始有啵啵聲就往回拉一點", 8, C_SUB).pack(side="left", padx=(8, 0))
         self.label(mr, "🎧 耳機混響", 9, C_GREEN, True).pack(side="left", padx=(10, 0))
         ttk.Scale(mr, from_=0, to=100, variable=self.g_monrv, orient="horizontal", length=100,
                   command=lambda v: self.apply()).pack(side="left", padx=(6, 2))
@@ -998,7 +1010,7 @@ class App:
             if fm and abs(ga - 100) > 0.5 and r["type"].get() in REVERB_NAMES and self.polish_group() == "fx":
                 fm[0].config(text="%.0f→%.0f%%" % (float(r["mix"].get()), float(r["mix"].get()) * ga / 100))
         for name, v in (("inp", self.g_in), ("mon", self.g_mon), ("dry", self.g_dry), ("out", self.g_out), ("bgm", self.g_bgm),
-                        ("master", self.g_master), ("monbgm", self.g_monbgm), ("monrv", self.g_monrv)):
+                        ("master", self.g_master), ("monbgm", self.g_monbgm), ("monrv", self.g_monrv), ("monlat", self.g_monlat)):
             self.eng.set_gain(name, float(v.get()) / 100)
         self.eng.bgm_on = bool(self.bgm_on.get())
         self.eng.bgm_trim_ms = float(self.bgm_trim.get())
@@ -1914,8 +1926,14 @@ class App:
                 bmsg = "\n伴奏抓不到：" + str(e.backing_error or bk.error)
             mode = ("C++ 底層引擎・" if NATIVE else "Python 引擎・") + ("收音＋耳機同一條線（最即時）" if e.duplex else "麥克風、耳機不同聲卡：耳機各自對時（不會一陣一陣啵啵）")
             bstat = ("\n伴奏緩衝：%.0f ms，斷掉 %d 次" % (getattr(e, "bgm_buffer_ms", 0), getattr(e, "bgm_underruns", 0))) if e.backing is not None or getattr(e, "bgm_buffer_ms", 0) else ""
+            ml = getattr(e, "mon_latency_ms", None)
+            ml = e.latency_ms if ml is None else ml
+            if hasattr(self, "lbl_monlat"):
+                sep = bool(getattr(e, "separate", False))
+                pops = getattr(e, "mon_underruns", 0) if sep else e.underruns
+                self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）" % (ml, pops))
             self._set_text(self.status, "%s\n耳機聽自己的延遲：約 %.0f ms\n直播那條自動緩衝：%.0f ms（不影響耳機）\n耳機爆音次數：%d%s%s"
-                               % (mode, e.latency_ms, e.cable_target / engine.SR * 1000, e.underruns, bstat, bmsg))
+                               % (mode, ml, e.cable_target / engine.SR * 1000, e.underruns, bstat, bmsg))
             self.auto_protect()
             if getattr(e, "last_error", None):
                 self.msg.config(text="⚠ 處理出錯，聲音沒有送出去！請截圖給 Claude：" + str(e.last_error)[:80], fg="#ff7b72")

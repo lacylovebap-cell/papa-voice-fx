@@ -153,6 +153,13 @@ u0 = e.mon_underruns          # 剛開始時緩衝自己調整大小，會斷幾
 time.sleep(3.0); e._cache = None
 check("不同聲卡模式：穩定後耳機緩衝很少再斷", e.mon_underruns - u0 <= 2, "開始時 %d 次，之後 3 秒多 %d 次" % (u0, e.mon_underruns - u0))
 check("不同聲卡模式：延遲有算進耳機緩衝", e.latency_ms > 3, "%.1f ms" % e.latency_ms)
+# 耳機延遲拉桿：拉到「最穩」緩衝多、拉到「最快」緩衝少
+ne.LIB.papa_set(b"g_monlat", 1.0); time.sleep(4.0); e._cache = None
+slow = e.mon_latency_ms
+ne.LIB.papa_set(b"g_monlat", 0.0); time.sleep(8.0); e._cache = None
+fast = e.mon_latency_ms
+check("耳機延遲拉桿：拉到最快，嘴巴→耳朵變短", fast < slow - 1.0 and fast > 0, "最穩 %.1f ms → 最快 %.1f ms" % (slow, fast))
+ne.LIB.papa_set(b"g_monlat", 0.5)
 ne.LIB.papa_set(b"force_sep", 0.0)
 same = lambda x, y: ne.LIB.papa_test_same_card(x.encode("utf8"), y.encode("utf8")) == 1
 check("同一張聲卡判斷：G3 麥克風＋G3 喇叭＝同一張", same("五星级的 (Tenlamp G3 SoundCard)", "喇叭 (Tenlamp G3 SoundCard)"))

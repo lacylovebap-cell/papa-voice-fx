@@ -276,6 +276,9 @@ check("內建的按鈕可以清空那格（還在更多裡）", "搖滾" not in 
 a.delete_custom_style("說唱一"); root.update()
 check("刪掉自己的一鍵：那格變回空白", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_blanks) == 7)
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
+a.g_monlat.set(10); a.apply()
+check("耳機延遲拉桿會送到引擎", abs(a.eng.gains.get("monlat", -1) - 0.10) < 1e-9 and hasattr(a, "lbl_monlat"))
+a.g_monlat.set(50); a.apply()
 # 人聲質感：↺ 歸零在標題右邊
 check("↺ 歸零在「人聲質感」標題旁邊", int(a.btn_polish_reset.master.grid_info()["row"]) == 0)
 a.undo_style()
