@@ -312,7 +312,10 @@ struct Engine {
         else if (k == "mon_excl") mon_excl = v > 0.5;
         else if (k == "g_monlat") {
             double nv = std::max(0.0, std::min(1.0, v));
-            if (nv < mon_lat - 0.05) mon_target = (size_t)block * 2;   // 往「最快」拉：之前為了穩多留的先拿掉
+            if (nv < mon_lat - 0.05) {   // 往「最快」拉：之前為了穩多留的先拿掉，重新找最低又不啵的位置
+                mon_target = (size_t)block * 2;
+                for (Ring* rg : {&mon_ring_l, &mon_ring_r}) { rg->fail_floor = 0; rg->extra = 0; }
+            }
             mon_lat = nv;
         }
         else if (k == "g_monrv") g_monrv = v;
