@@ -232,6 +232,7 @@ struct Engine {
     std::vector<double> bgm_fifo;  // 伴奏延後用
     size_t bgm_fifo_len = 0;
     long bgm_comp = 0;
+    double bgm_comp_live = 0;   // 跟著耳機現在真正的延遲慢慢走（耳機延遲拉桿、獨佔都會改到）
 
     Limiter lim_out{SR}, lim_mon{SR};
     std::vector<float> tmp_in, tmp_y, tmp_bg, tmp_mon, tmp_out;
@@ -415,7 +416,16 @@ struct Engine {
         } else std::fill(tmp_bg.begin(), tmp_bg.begin() + frames, 0.f);
         lv_bgm.store(pk_bgm);
 
-        // 直播用的伴奏要延後「一圈延遲」才會和人聲對齊
+        // 直播用的伴奏要延後「一圈延遲」才會和人聲對齊。
+        // 怕怕是跟著「耳機裡的伴奏」唱：人聲比伴奏晚了「收音＋處理＋耳機輸出」那麼多。
+        // 耳機那段現在會變（拉桿、獨佔、緩衝自己調），所以跟著實際的值走，差超過 1.5 ms 才慢慢改。
+        {
+            double live = lat_fixed - (double)block + (sep_mode ? mon_ring_l.avg : 0.0) + (double)block;
+            if (bgm_comp_live <= 0) bgm_comp_live = live;
+            bgm_comp_live += (live - bgm_comp_live) * (1.0 - std::exp(-(double)frames / (SR * 3.0)));
+            double d = bgm_comp_live - (double)bgm_comp;
+            if (std::fabs(d) > 72.0) bgm_comp += (long)(d > 0 ? std::min(d, 24.0) : std::max(d, -24.0));
+        }
         size_t want = (size_t)std::max(0.0, (double)bgm_comp + bgm_trim_ms * SR / 1000.0);
         size_t need = want + frames;
         if (need + frames + 1 > bgm_fifo.size()) { need = bgm_fifo.size() - frames - 1; want = need - frames; }
@@ -744,6 +754,7 @@ struct Engine {
         mon_fill = sep_mode ? (double)mon_target : 0.0;
         latency_ms = rt * 1000.0 / SR;
         bgm_comp = (long)rt;
+        bgm_comp_live = 0;
 
         // 先開輸出，再開輸入
         if (cable_on) ma_device_start(&cable_dev);
@@ -841,7 +852,8 @@ PAPA_API void papa_status(double* o) {
     o[21] = e.sep_mode ? 1 : 0;
     o[22] = (double)e.mon_underruns;
     o[24] = e.an_bal.load(); o[25] = e.an_corr.load();                       // 伴奏人聲位置（-1 左～+1 右）、左右多像（1＝正中間）
-    o[26] = (e.sep_mode && e.mon_excl_on) ? 1 : 0;                           // 耳機獨佔有成功
+    o[26] = (e.sep_mode && e.mon_excl_on) ? 1 : 0;
+    o[27] = (double)e.bgm_comp * 1000.0 / SR;                                // 伴奏自動延後多少（對齊人聲）                           // 耳機獨佔有成功
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 

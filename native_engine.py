@@ -216,6 +216,11 @@ class Engine:
         return s[24], s[25]
 
     @property
+    def bgm_comp_ms(self):
+        """伴奏自動延後多少毫秒（跟著耳機實際延遲走，讓錄音／直播裡人聲和伴奏對齊）。"""
+        return self._st()[27]
+
+    @property
     def mon_exclusive(self):
         return self._st()[26] > 0.5
 

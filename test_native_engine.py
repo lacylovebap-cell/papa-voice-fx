@@ -159,6 +159,9 @@ slow = e.mon_latency_ms
 ne.LIB.papa_set(b"g_monlat", 0.0); time.sleep(8.0); e._cache = None
 fast = e.mon_latency_ms
 check("耳機延遲拉桿：拉到最快，嘴巴→耳朵變短", fast < slow - 1.0 and fast > 0, "最穩 %.1f ms → 最快 %.1f ms" % (slow, fast))
+time.sleep(5.0); e._cache = None
+check("伴奏自動延後跟著耳機實際延遲（差 3 ms 內）", abs(e.bgm_comp_ms - e.mon_latency_ms) < 3.0,
+      "伴奏延後 %.1f ms、耳機延遲 %.1f ms" % (e.bgm_comp_ms, e.mon_latency_ms))
 ne.LIB.papa_set(b"g_monlat", 0.5)
 ne.LIB.papa_set(b"force_sep", 0.0)
 # 錄音滿了不會停：無縫接下一段（測試把上限改成 2 秒）

@@ -2128,7 +2128,9 @@ class App:
                 sep = bool(getattr(e, "separate", False))
                 pops = getattr(e, "mon_underruns", 0) if sep else e.underruns
                 ex = "・獨佔" if getattr(e, "mon_exclusive", False) else ("・獨佔沒成功" if self.mon_excl.get() and sep else "")
-                self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s" % (ml, pops, ex))
+                bc = getattr(e, "bgm_comp_ms", None)
+                bc = ("｜錄音／直播伴奏自動延後 %.0f ms 對齊人聲" % bc) if bc else ""
+                self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s%s" % (ml, pops, ex, bc))
             self._set_text(self.status, "%s\n耳機聽自己的延遲：約 %.0f ms\n直播那條自動緩衝：%.0f ms（不影響耳機）\n耳機爆音次數：%d%s%s"
                                % (mode, ml, e.cable_target / engine.SR * 1000, e.underruns, bstat, bmsg))
             self.auto_protect()
