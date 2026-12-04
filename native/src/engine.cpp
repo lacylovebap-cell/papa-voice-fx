@@ -192,6 +192,13 @@ struct Engine {
     // 🎤 去人聲（伴奏有原唱時）：中間的人聲左右相減消掉，低音（鼓、貝斯，通常也在中間）用低通補回來
     std::atomic<double> vocal_cut{0.0};
     Biquad vc_lp1{BQ_LP, 160, 48000, 0, 0.707}, vc_lp2{BQ_LP, 160, 48000, 0, 0.707};
+    std::atomic<double> vc_pan{0.0};     // 原唱在哪裡：-1 左、0 正中間、+1 右（細調用）
+    // 人聲位置偵測（300～3500 Hz，人聲最多的地方）：左右能量、左右有多像
+    Biquad an_hl{BQ_HP, 300, 48000, 0, 0.707}, an_hr{BQ_HP, 300, 48000, 0, 0.707};
+    Biquad an_ll{BQ_LP, 3500, 48000, 0, 0.707}, an_lr{BQ_LP, 3500, 48000, 0, 0.707};
+    double an_ll2 = 0, an_rr2 = 0, an_lr2 = 0;
+    std::atomic<double> an_bal{0.0}, an_corr{0.0};
+    bool mon_excl = false, mon_excl_on = false;   // 🎧 耳機獨佔：其他程式不能用這個耳機孔，換最低延遲
     double mon_lat = 0.5;  // 耳機延遲：0＝最低延遲（可能偶爾啵）～1＝最穩（只影響不同聲卡時的耳機）
     double g_monbgm = 1;   // 只有耳機裡的伴奏大小（方便抓節拍），直播和錄音不變
     double g_monrv = 1;    // 只有耳機裡的混響大小（混響會拖拍，可以自己聽小一點），直播和錄音不變
@@ -300,6 +307,8 @@ struct Engine {
         else if (k == "g_master") g_master = v;
         else if (k == "g_monbgm") g_monbgm = v;
         else if (k == "g_vocalcut") vocal_cut.store(std::max(0.0, std::min(1.0, v)));
+        else if (k == "g_vcpan") vc_pan.store(std::max(-1.0, std::min(1.0, v)));
+        else if (k == "mon_excl") mon_excl = v > 0.5;
         else if (k == "g_monlat") {
             double nv = std::max(0.0, std::min(1.0, v));
             if (nv < mon_lat - 0.05) mon_target = (size_t)block * 2;   // 往「最快」拉：之前為了穩多留的先拿掉
@@ -584,13 +593,22 @@ struct Engine {
         if ((int)frames > e->bgm_in_max.load()) e->bgm_in_max.store((int)frames);
         float* m = e->bgm_tmp.data();
         float pk = 0;
-        const double vc = e->vocal_cut.load();
+        const double vc = e->vocal_cut.load(), pan = e->vc_pan.load();
+        const double gl = std::min(1.0, 1.0 - pan), gr = std::min(1.0, 1.0 + pan);   // 原唱在左右的大小 → 交叉相減剛好消掉
+        const double a = 1.0 - std::exp(-1.0 / (SR * 1.5));
         for (ma_uint32 i = 0; i < frames; i++) {
             double L = x[2 * i], R = x[2 * i + 1], mid = 0.5 * (L + R);
             double low = e->vc_lp2.tick(e->vc_lp1.tick(mid));          // 一直算（切換時不會啵）
             double v = mid;
-            if (vc > 0.001) v = (1.0 - vc) * mid + vc * (0.5 * (L - R) * 1.4 + low);
+            if (vc > 0.001) v = (1.0 - vc) * mid + vc * (0.5 * (gr * L - gl * R) * 1.4 + low);
             m[i] = (float)v; pk = std::max(pk, std::fabs(m[i]));
+            double bl = e->an_ll.tick(e->an_hl.tick(L)), br = e->an_lr.tick(e->an_hr.tick(R));
+            e->an_ll2 += (bl * bl - e->an_ll2) * a; e->an_rr2 += (br * br - e->an_rr2) * a; e->an_lr2 += (bl * br - e->an_lr2) * a;
+        }
+        double sl = std::sqrt(e->an_ll2), sr2 = std::sqrt(e->an_rr2);
+        if (sl + sr2 > 1e-5) {
+            e->an_bal.store((sr2 - sl) / (sr2 + sl));
+            e->an_corr.store(e->an_lr2 / std::max(1e-12, std::sqrt(e->an_ll2 * e->an_rr2)));
         }
         e->lv_bgm_cap.store(pk);
         e->bgm_ring.write(m, frames);
@@ -640,10 +658,12 @@ struct Engine {
             m.performanceProfile = ma_performance_profile_low_latency;
             m.playback.pDeviceID = &pb[mon_idx].id;
             m.playback.format = ma_format_f32; m.playback.channels = 2;
-            m.playback.shareMode = exclusive ? ma_share_mode_exclusive : ma_share_mode_shared;
+            const bool mex = exclusive || mon_excl;
+            m.playback.shareMode = mex ? ma_share_mode_exclusive : ma_share_mode_shared;
             m.dataCallback = mon_cb; m.pUserData = this;
             ma_result rm = ma_device_init(&ctx, &m, &mon_dev);
-            if (rm != MA_SUCCESS && exclusive) { m.playback.shareMode = ma_share_mode_shared; rm = ma_device_init(&ctx, &m, &mon_dev); }
+            mon_excl_on = mex && rm == MA_SUCCESS;
+            if (rm != MA_SUCCESS && mex) { m.playback.shareMode = ma_share_mode_shared; rm = ma_device_init(&ctx, &m, &mon_dev); }
             if (rm != MA_SUCCESS) { last_error = std::string("開啟耳機失敗：") + ma_result_description(rm); return -3; }
             mon_on = true;
             ma_device_config c = ma_device_config_init(ma_device_type_capture);
@@ -820,6 +840,8 @@ PAPA_API void papa_status(double* o) {
     o[20] = (double)e.bgm_target * 1000.0 / SR;
     o[21] = e.sep_mode ? 1 : 0;
     o[22] = (double)e.mon_underruns;
+    o[24] = e.an_bal.load(); o[25] = e.an_corr.load();                       // 伴奏人聲位置（-1 左～+1 右）、左右多像（1＝正中間）
+    o[26] = (e.sep_mode && e.mon_excl_on) ? 1 : 0;                           // 耳機獨佔有成功
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 

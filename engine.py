@@ -175,6 +175,7 @@ class BackingCapture:
         self.max_chunk = 0
         self.th = None
         self.vc_amt = 0.0
+        self.vc_pan = 0.0
         from dsp import Biquad
         self.vc_lp = [Biquad("lp", 160, SR, q=0.707), Biquad("lp", 160, SR, q=0.707)]
 
@@ -201,7 +202,7 @@ class BackingCapture:
                         continue
                     self.max_chunk = max(self.max_chunk, len(d))
                     if d.ndim > 1 and d.shape[1] >= 2:
-                        mono = vocal_cut(d[:, 0], d[:, 1], self.vc_amt, self.vc_lp).astype(np.float32)
+                        mono = vocal_cut(d[:, 0], d[:, 1], self.vc_amt, self.vc_lp, self.vc_pan).astype(np.float32)
                     else:
                         mono = d.astype(np.float32).reshape(-1)
                     self.level = float(np.max(np.abs(mono)))
@@ -217,13 +218,15 @@ class BackingCapture:
         self.th = None
 
 
-def vocal_cut(L, R, amt, lps):
-    """🎤 去人聲：中間的人聲左右相減消掉，低音用低通補回來（和 C++ 引擎相同）。amt 0＝原本。"""
+def vocal_cut(L, R, amt, lps, pan=0.0):
+    """🎤 去人聲：原唱左右交叉相減消掉，低音用低通補回來（和 C++ 引擎相同）。
+    amt 0＝原本；pan＝原唱在哪（-1 左、0 正中間、+1 右）。"""
     mid = 0.5 * (L + R)
     low = lps[1](lps[0](mid))
     if amt <= 0.001:
         return mid
-    return (1.0 - amt) * mid + amt * (0.5 * (L - R) * 1.4 + low)
+    gl, gr = min(1.0, 1.0 - pan), min(1.0, 1.0 + pan)
+    return (1.0 - amt) * mid + amt * (0.5 * (gr * L - gl * R) * 1.4 + low)
 
 
 def rescan():
@@ -386,6 +389,8 @@ class Engine:
         self.gains[name] = float(value)
         if name == "vocalcut" and self.backing is not None:
             self.backing.vc_amt = float(value)
+        if name == "vcpan" and self.backing is not None:
+            self.backing.vc_pan = float(value)
 
     # ---- 回呼
     def _in_cb(self, indata, frames, time_info, status):
@@ -616,6 +621,7 @@ class Engine:
                 self.bgm_ring = Ring(max(self.block * 32, SR // 2))
                 self.backing = BackingCapture(backing, self.bgm_ring, self.block)
                 self.backing.vc_amt = self.gains.get("vocalcut", 0.0)
+                self.backing.vc_pan = self.gains.get("vcpan", 0.0)
                 self.backing.start()
             except Exception as e:
                 self.backing_error = str(e)

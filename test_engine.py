@@ -376,5 +376,12 @@ check("去人聲：左右的樂器、低音都還在", amp(out, 660) > 0.1 and a
       "660=%.2f 990=%.2f 60=%.2f" % (amp(out, 660), amp(out, 990), amp(out, 60)))
 lps = [_BQ("lp", 160, SR, q=0.707), _BQ("lp", 160, SR, q=0.707)]
 check("去人聲關：伴奏原封不動", np.allclose(engine.vocal_cut(L, R, 0.0, lps), 0.5 * (L + R)))
+L2, R2 = 0.5 * voice + gl + bass, voice + gr + bass         # 原唱偏右（右邊大聲、左邊一半）
+lps = [_BQ("lp", 160, SR, q=0.707), _BQ("lp", 160, SR, q=0.707)]
+o0 = engine.vocal_cut(L2, R2, 1.0, lps, 0.0)[SR // 2:]
+lps = [_BQ("lp", 160, SR, q=0.707), _BQ("lp", 160, SR, q=0.707)]
+o5 = engine.vocal_cut(L2, R2, 1.0, lps, 0.5)[SR // 2:]
+check("去人聲：原唱偏右時，把位置拉到右邊就消得掉", amp(o5, 440) < 0.01 and amp(o0, 440) > 0.05,
+      "置中剩 %.3f → 拉右 0.5 剩 %.3f" % (amp(o0, 440), amp(o5, 440)))
 print("\n全部通過" if not fails else f"\n{fails} 項失敗")
 sys.exit(1 if fails else 0)

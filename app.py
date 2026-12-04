@@ -340,6 +340,9 @@ class App:
         self.g_out, self.g_bgm = self.var("g_out", 100, D), self.var("g_bgm", 80, D)
         self.bgm_on = self.var("bgm_on", 1, tk.IntVar)
         self.vocal_cut = self.var("vocal_cut", 0, tk.IntVar)   # 🎤 去人聲：伴奏裡有原唱時一鍵消掉
+        self.vc_amt = self.var("vc_amt", 100, D)                # 去人聲強度
+        self.vc_pan = self.var("vc_pan", 0, D)                  # 原唱位置：-100 左～0 中間～+100 右
+        self.mon_excl = self.var("mon_excl", 0, tk.IntVar)     # 🎧 耳機獨佔（最低延遲；其他程式不能用這個耳機孔）
         # 專屬模式：開機自動開「變聲」並防誤關（怕怕專用）。舊版使用者（已有設定檔）自動沿用專屬模式。
         self.personal = self.var("personal", 1 if (self.settings and "personal" not in self.settings) else 0, tk.IntVar)
         self.card = self.var("card_general", 0, tk.IntVar, remember=not self.personal.get())
@@ -606,7 +609,27 @@ class App:
         self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8).pack(side="left", padx=(4, 0))
         self.lbl_monlat = self.label(lr, "", 9, C_YELLOW, True)
         self.lbl_monlat.pack(side="left", padx=(10, 0))
-        self.label(lr, "唱歌嘴巴打結就往「最快」拉；開始有啵啵聲就往回拉一點", 8, C_SUB).pack(side="left", padx=(8, 0))
+        tk.Checkbutton(lr, text="🎧 獨佔（最低延遲）", variable=self.mon_excl, command=self.on_mon_excl,
+                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
+                       font=(FONT, 8), bd=0).pack(side="left", padx=(10, 0))
+        # 🎤 去人聲細調：強度、原唱位置、自動找、位置偵測
+        vr = tk.Frame(box, bg=C_CARD)
+        vr.grid(row=11, column=1, columnspan=4, sticky="w", pady=(4, 0))
+        self.label(vr, "🎤 去人聲", 9, C_YELLOW, True).pack(side="left")
+        self.label(vr, "強度", 8, C_SUB).pack(side="left", padx=(6, 0))
+        ttk.Scale(vr, from_=0, to=100, variable=self.vc_amt, orient="horizontal", length=90,
+                  command=lambda v: self.apply()).pack(side="left", padx=(2, 2))
+        vl = self.label(vr, "", 8, C_SUB, width=5)
+        vl.pack(side="left")
+        self.vc_amt._fmt = (vl, "{:.0f}%")
+        self.label(vr, "原唱在　左", 8, C_SUB).pack(side="left", padx=(6, 0))
+        ttk.Scale(vr, from_=-100, to=100, variable=self.vc_pan, orient="horizontal", length=110,
+                  command=lambda v: self.apply()).pack(side="left", padx=(2, 2))
+        self.label(vr, "右", 8, C_SUB).pack(side="left")
+        self.button(vr, "置中", lambda: (self.vc_pan.set(0), self.apply()), size=8).pack(side="left", padx=(4, 0))
+        self.button(vr, "🎯 自動找", self.auto_vocal_pos, size=8).pack(side="left", padx=(4, 0))
+        self.lbl_vpos = self.label(vr, "", 8, C_SUB)
+        self.lbl_vpos.pack(side="left", padx=(8, 0))
         self.label(mr, "🎧 耳機混響", 9, C_GREEN, True).pack(side="left", padx=(10, 0))
         ttk.Scale(mr, from_=0, to=100, variable=self.g_monrv, orient="horizontal", length=100,
                   command=lambda v: self.apply()).pack(side="left", padx=(6, 2))
@@ -905,6 +928,8 @@ class App:
                 self.block_now = 64 if NATIVE else 128
             elif self.block_now < (128 if NATIVE else 256):
                 self.block_now = 128 if NATIVE else 256
+            if hasattr(self.eng, "set_engine"):
+                self.eng.set_engine("mon_excl", 1.0 if self.mon_excl.get() else 0.0)
             self.eng.start(in_dev, mon_dev, out_dev, block=self.block_now, low_latency=bool(ultra),
                            backing=None if bgm in ("", NONE) else bgm, ultra=bool(ultra))
         except Exception as e:
@@ -1038,7 +1063,8 @@ class App:
         for name, v in (("inp", self.g_in), ("mon", self.g_mon), ("dry", self.g_dry), ("out", self.g_out), ("bgm", self.g_bgm),
                         ("master", self.g_master), ("monbgm", self.g_monbgm), ("monrv", self.g_monrv), ("monlat", self.g_monlat)):
             self.eng.set_gain(name, float(v.get()) / 100)
-        self.eng.set_gain("vocalcut", 1.0 if self.vocal_cut.get() else 0.0)
+        self.eng.set_gain("vocalcut", float(self.vc_amt.get()) / 100 if self.vocal_cut.get() else 0.0)
+        self.eng.set_gain("vcpan", float(self.vc_pan.get()) / 100)
         self.eng.bgm_on = bool(self.bgm_on.get())
         self.eng.bgm_trim_ms = float(self.bgm_trim.get())
         try:
@@ -1742,6 +1768,38 @@ class App:
             self.card.set(1)
         self.apply()
 
+    def on_mon_excl(self):
+        self.schedule_save()
+        if hasattr(self.eng, "set_engine"):
+            self.eng.set_engine("mon_excl", 1.0 if self.mon_excl.get() else 0.0)
+        self.msg.config(text=("🎧 耳機獨佔開：耳機孔只給調音台用（其他程式從這個耳機孔不會有聲音），延遲最低。"
+                              if self.mon_excl.get() else "🎧 耳機獨佔關：其他程式也可以用這個耳機孔了。"), fg=C_SUB)
+        if self.eng.running:                        # 要重新開一次耳機才會生效
+            self.eng.stop()
+            self.start_engine(self.ultra.get())
+
+    def _vpos_text(self):
+        p = getattr(self.eng, "bgm_vocal_pos", None)
+        if not p or not self.eng.running:
+            return ""
+        bal, corr = p
+        side = "正中間" if abs(bal) < 0.06 else ("偏右 %d%%" % round(bal * 100) if bal > 0 else "偏左 %d%%" % round(-bal * 100))
+        hint = "很適合去人聲" if corr > 0.8 and abs(bal) < 0.15 else ("去得掉一部分" if corr > 0.5 else "左右差很多，可能去不乾淨")
+        return "伴奏人聲：%s｜左右相像 %d%%（%s）" % (side, round(max(0.0, corr) * 100), hint)
+
+    def auto_vocal_pos(self):
+        p = getattr(self.eng, "bgm_vocal_pos", None)
+        if not p or not self.eng.running:
+            self.msg.config(text="🎯 先按「開始」並播放伴奏，我才聽得到原唱在哪。", fg=C_SUB)
+            return
+        bal, corr = p
+        pan = 2 * bal / (1 + bal) if bal >= 0 else 2 * bal / (1 - bal)   # 左右大小比 → 交叉相減剛好消掉的位置
+        self.vc_pan.set(round(max(-1.0, min(1.0, pan)) * 100))
+        if not self.vocal_cut.get():
+            self.vocal_cut.set(1)
+        self.apply()
+        self.msg.config(text="🎯 已把原唱位置設到 %+d（照伴奏過去幾秒聽到的）。不夠乾淨可以左右微調。" % round(float(self.vc_pan.get())), fg=C_SUB)
+
     def toggle_vocal_cut(self):
         self.vocal_cut.set(0 if self.vocal_cut.get() else 1)
         if hasattr(self, "msg"):
@@ -2062,12 +2120,15 @@ class App:
                 bmsg = "\n伴奏抓不到：" + str(e.backing_error or bk.error)
             mode = ("C++ 底層引擎・" if NATIVE else "Python 引擎・") + ("收音＋耳機同一條線（最即時）" if e.duplex else "麥克風、耳機不同聲卡：耳機各自對時（不會一陣一陣啵啵）")
             bstat = ("\n伴奏緩衝：%.0f ms，斷掉 %d 次" % (getattr(e, "bgm_buffer_ms", 0), getattr(e, "bgm_underruns", 0))) if e.backing is not None or getattr(e, "bgm_buffer_ms", 0) else ""
+            if hasattr(self, "lbl_vpos"):
+                self._set_text(self.lbl_vpos, self._vpos_text())
             ml = getattr(e, "mon_latency_ms", None)
             ml = e.latency_ms if ml is None else ml
             if hasattr(self, "lbl_monlat"):
                 sep = bool(getattr(e, "separate", False))
                 pops = getattr(e, "mon_underruns", 0) if sep else e.underruns
-                self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）" % (ml, pops))
+                ex = "・獨佔" if getattr(e, "mon_exclusive", False) else ("・獨佔沒成功" if self.mon_excl.get() and sep else "")
+                self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s" % (ml, pops, ex))
             self._set_text(self.status, "%s\n耳機聽自己的延遲：約 %.0f ms\n直播那條自動緩衝：%.0f ms（不影響耳機）\n耳機爆音次數：%d%s%s"
                                % (mode, ml, e.cable_target / engine.SR * 1000, e.underruns, bstat, bmsg))
             self.auto_protect()

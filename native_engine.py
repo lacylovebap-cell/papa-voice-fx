@@ -176,7 +176,7 @@ class Engine:
     def _st(self):
         now = time.monotonic()
         if self._cache is None or now - self._cache_t > 0.02:
-            a = (_D * 24)()
+            a = (_D * 32)()
             LIB.papa_status(a)
             self._cache = list(a)
             self._cache_t = now
@@ -204,6 +204,20 @@ class Engine:
     @property
     def mon_underruns(self):
         return int(self._st()[22])
+
+    def set_engine(self, k, v):
+        """引擎自己的設定（例如耳機獨佔），下次開始時生效。"""
+        LIB.papa_set(k.encode(), float(v))
+
+    @property
+    def bgm_vocal_pos(self):
+        """伴奏人聲在哪：(位置 -1 左～+1 右, 左右多像 0～1；越接近 1 越在正中間)。"""
+        s = self._st()
+        return s[24], s[25]
+
+    @property
+    def mon_exclusive(self):
+        return self._st()[26] > 0.5
 
     @property
     def mon_latency_ms(self):
