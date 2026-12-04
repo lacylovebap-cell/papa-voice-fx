@@ -161,6 +161,31 @@ fast = e.mon_latency_ms
 check("耳機延遲拉桿：拉到最快，嘴巴→耳朵變短", fast < slow - 1.0 and fast > 0, "最穩 %.1f ms → 最快 %.1f ms" % (slow, fast))
 ne.LIB.papa_set(b"g_monlat", 0.5)
 ne.LIB.papa_set(b"force_sep", 0.0)
+# 錄音滿了不會停：無縫接下一段（測試把上限改成 2 秒）
+e.stop()
+ne.LIB.papa_test_rec_max(2.0)
+e.start(ins[0][0], outs[0][0], outs[0][0], block=128)
+time.sleep(0.5)
+e.start_recording()
+segs = []
+t_end = time.time() + 5.2
+while time.time() < t_end:
+    e.rec_prepare()
+    d = e.take_done()
+    if d is not None:
+        segs.append(len(d["wet"]))
+    time.sleep(0.05)
+d = e.take_done()
+if d is not None:
+    segs.append(len(d["wet"]))
+last = e.stop_recording()
+total = sum(segs) / 48000 + last
+check("錄音滿了自動接下一段，不會停、不會漏", len(segs) >= 2 and all(abs(x - 96000) < 2 for x in segs) and total > 4.5,
+      "滿的段數 %d、最後一段 %.1f 秒、總共 %.1f 秒" % (len(segs), last, total))
+e.stop()
+ne.LIB.papa_test_rec_max(300.0)
+e.start(ins[0][0], outs[0][0], outs[0][0], block=128)
+time.sleep(0.3)
 same = lambda x, y: ne.LIB.papa_test_same_card(x.encode("utf8"), y.encode("utf8")) == 1
 check("同一張聲卡判斷：G3 麥克風＋G3 喇叭＝同一張", same("五星级的 (Tenlamp G3 SoundCard)", "喇叭 (Tenlamp G3 SoundCard)"))
 check("同一張聲卡判斷：G3 麥克風＋Realtek 喇叭＝不同張", not same("五星级的 (Tenlamp G3 SoundCard)", "喇叭 (Realtek High Definition Audio)"))

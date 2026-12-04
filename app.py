@@ -192,6 +192,11 @@ def data_dir():
     return d
 
 
+def fmt_time(sec):
+    sec = max(0, int(sec))
+    return "%d:%02d" % (sec // 60, sec % 60)
+
+
 def rec_dir():
     d = os.path.join(os.path.expanduser("~"), "Documents", APP, "recordings")
     os.makedirs(d, exist_ok=True)
@@ -319,7 +324,11 @@ class App:
         self.g_rvall = self.var("g_rvall", 100, D)          # 整體混響：A／B／C 一起按比例放大縮小（100%＝原樣）
         self.mini_pin = self.var("mini_pin", 1, tk.IntVar)   # 縮小版置頂（永遠在最上面）
         self.mini_geo = self.var("mini_geo", "")             # 縮小版上次的位置
-        self.mini_scale = self.var("mini_scale", 1.0, tk.DoubleVar)   # 縮小版放大幾倍（拉邊邊等比例放大縮小）
+        self.mini_scale = self.var("mini_scale", 1.15, tk.DoubleVar)  # 縮小版放大幾倍（拉邊邊等比例放大縮小）
+        if not self.var("mini_bigger_v1", 0, tk.IntVar).get():          # 第 76 版：縮小版預設大一點點
+            if abs(float(self.mini_scale.get()) - 1.0) < 1e-6:
+                self.mini_scale.set(1.15)
+            self.vars["mini_bigger_v1"].set(1)
         self.mini_oc_var = self.var("mini_oneclick", "")     # 縮小版自己的 5 個一鍵      # 只有耳機裡的混響（混響會拖拍，可以自己聽小一點），直播和錄音不變
         self.mon_mix_v3 = self.var("mon_mix_v3", 0, tk.IntVar)
         self._mon_migrated = False
@@ -330,6 +339,7 @@ class App:
             self.mon_mix_v3.set(1)
         self.g_out, self.g_bgm = self.var("g_out", 100, D), self.var("g_bgm", 80, D)
         self.bgm_on = self.var("bgm_on", 1, tk.IntVar)
+        self.vocal_cut = self.var("vocal_cut", 0, tk.IntVar)   # 🎤 去人聲：伴奏裡有原唱時一鍵消掉
         # 專屬模式：開機自動開「變聲」並防誤關（怕怕專用）。舊版使用者（已有設定檔）自動沿用專屬模式。
         self.personal = self.var("personal", 1 if (self.settings and "personal" not in self.settings) else 0, tk.IntVar)
         self.card = self.var("card_general", 0, tk.IntVar, remember=not self.personal.get())
@@ -365,6 +375,12 @@ class App:
         self.deess = self.var("deess", 40, D)
         self.gate = self.var("gate", 0, D)
         self.gate_lock = self.var("gate_lock", False, tk.BooleanVar)   # 🔒 降噪鎖住：一鍵、復原、場景都不會改到降噪
+        # 🔒 可以鎖住的旋鈕（鎖住＝每次打開調音台都一樣，一鍵／效果切換／復原／場景都不會改到，直到按「鎖」解開）
+        self.lock_on = {"gate": self.gate_lock,
+                        "deess": self.var("deess_lock", False, tk.BooleanVar),
+                        "duck": self.var("duck_lock", False, tk.BooleanVar)}
+        self.lock_val = {k: self.var(k + "_lock_v", -1.0, tk.DoubleVar) for k in self.lock_on}
+        self.lock_scales = {}
         self.dehum = self.var("dehum", 1, tk.IntVar)   # 去電流聲（60 Hz 嗡聲），預設開          # 降噪：所有效果（包括無效果）共用，預設 0＝不處理
         # 人聲質感分兩組：「無效果」自己一組；其他效果共用一組。切換時各自記住。
         self.polish_sets_var = self.var("polish_sets", "")
@@ -542,6 +558,8 @@ class App:
         bgmrow.grid(row=5, column=1, columnspan=4, sticky="w", pady=(4, 0))
         self.btn_bgm = self.button(bgmrow, "", self.toggle_bgm, size=9)
         self.btn_bgm.pack(side="left")
+        self.btn_vcut = self.button(bgmrow, "", self.toggle_vocal_cut, size=9)
+        self.btn_vcut.pack(side="left", padx=(4, 0))
         self.button(bgmrow, "❓ 怎麼接", lambda: messagebox.showinfo("伴奏怎麼接", BGM_HELP), size=9).pack(side="left", padx=(6, 16))
         # 伴奏對齊＋避讓（直播裡伴奏和人聲更貼合）
         self.label(bgmrow, "⏱ 對齊", 9, C_TXT, True).pack(side="left")
@@ -552,11 +570,13 @@ class App:
         self.bgm_trim._fmt = (vl, "{:+.0f} ms")
         self.button(bgmrow, "↺", lambda: (self.bgm_trim.set(0), self.on_trim()), size=8).pack(side="left", padx=(0, 12))
         self.label(bgmrow, "🎚 避讓", 9, C_TXT, True).pack(side="left")
-        ttk.Scale(bgmrow, from_=0, to=100, variable=self.polish["duck"], orient="horizontal", length=100,
-                  command=lambda v: self.apply()).pack(side="left", padx=(4, 2))
+        self.lock_scales["duck"] = ttk.Scale(bgmrow, from_=0, to=100, variable=self.polish["duck"], orient="horizontal", length=100,
+                                             command=lambda v: self.apply())
+        self.lock_scales["duck"].pack(side="left", padx=(4, 2))
         vl = self.label(bgmrow, "", 8, C_SUB, width=5)
         vl.pack(side="left")
         self.polish["duck"]._fmt = (vl, "{:.0f}%")
+        self._lock_box(bgmrow, "duck").pack(side="left")
         self.label(box, "對齊：錄一段邊聽邊拉，人聲比伴奏慢＝往右、快＝往左。避讓：唱歌時伴奏自動讓開一點，人聲更貼合。",
                    8, C_SUB, anchor="w").grid(row=6, column=1, columnspan=4, sticky="w", pady=(2, 0))
         # 總音量：直播、錄音、耳機一起（三個永遠一樣大）
@@ -714,12 +734,11 @@ class App:
             vl = self.label(pol, "", 8, C_SUB, width=4)
             vl.grid(row=r, column=c + 2)
             var._fmt = (vl, "{:.0f}%")
-            if k == "gate":
-                self.gate_scale = pol.grid_slaves(row=r, column=c + 1)[0]
-                self.btn_gate_lock = tk.Checkbutton(pol, text="鎖", variable=self.gate_lock, command=self.on_gate_lock,
-                                                    bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD,
-                                                    activeforeground=C_TXT, font=(FONT, 8), bd=0, padx=0, pady=0)
-                self.btn_gate_lock.grid(row=r, column=c + 3, sticky="w")
+            if k in ("gate", "deess"):
+                self.lock_scales[k] = pol.grid_slaves(row=r, column=c + 1)[0]
+                if k == "gate":
+                    self.gate_scale = self.lock_scales[k]
+                self._lock_box(pol, k).grid(row=r, column=c + 3, sticky="w")
         self._refresh_gate_lock()
         pb = tk.Frame(pol, bg=C_CARD)
         pb.grid(row=1, column=0, columnspan=3, sticky="w")
@@ -752,7 +771,18 @@ class App:
                                     highlightthickness=0, exportselection=False)
         self.take_list.pack(fill="x", pady=(4, 0))
         self.take_list.bind("<Double-Button-1>", lambda e: self.play("wet"))
-        self.rec_label = self.label(rc, "還沒錄音（雙擊清單裡的某一段也可以直接聽）", 8, C_SUB, anchor="w")
+        self.take_list.bind("<<ListboxSelect>>", lambda e: self._seek_reset())
+        sk = tk.Frame(rc, bg=C_CARD)
+        sk.pack(fill="x", pady=(4, 0))
+        self.seek_var = tk.DoubleVar(value=0.0)
+        self.seek = ttk.Scale(sk, from_=0, to=1, variable=self.seek_var, orient="horizontal")
+        self.seek.pack(side="left", fill="x", expand=True)
+        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "_seeking", True))
+        self.seek.bind("<ButtonRelease-1>", lambda e: self._seek_done())
+        self.seek_lbl = self.label(sk, "0:00 / 0:00", 8, C_SUB, width=12)
+        self.seek_lbl.pack(side="left", padx=(6, 0))
+        self._seeking = False
+        self.rec_label = self.label(rc, "還沒錄音（雙擊清單裡的某一段也可以直接聽；下面的進度條可以拉到想聽的地方）", 8, C_SUB, anchor="w")
         self.rec_label.pack(fill="x", pady=(4, 0))
 
         # ---- 進階（預設收起來）
@@ -979,14 +1009,10 @@ class App:
             kw["eq_lo"] = kw["eq_mid"] = kw["eq_hi"] = 0.0
         for k in POLISH:
             kw[k] = float(self.polish[k].get()) / 100
-        if getattr(self, "gate_lock", None) is not None and self.gate_lock.get():   # 鎖住：任何地方改到都還原成鎖住的值
-            lv = getattr(self, "_gate_locked_v", None)
-            if lv is None:
-                self._gate_locked_v = lv = float(self.gate.get())
-            if abs(float(self.gate.get()) - lv) > 1e-9:
-                self.gate.set(lv)
-        else:
-            self._gate_locked_v = None
+        self._enforce_locks()
+        for k in POLISH:
+            kw[k] = float(self.polish[k].get()) / 100
+        kw["deess"] = float(self.deess.get()) / 100
         kw["gate"] = float(self.gate.get()) / 100
         kw["dehum"] = bool(self.dehum.get())
         kw["mon_mode"] = int(self.listen.get())
@@ -1012,6 +1038,7 @@ class App:
         for name, v in (("inp", self.g_in), ("mon", self.g_mon), ("dry", self.g_dry), ("out", self.g_out), ("bgm", self.g_bgm),
                         ("master", self.g_master), ("monbgm", self.g_monbgm), ("monrv", self.g_monrv), ("monlat", self.g_monlat)):
             self.eng.set_gain(name, float(v.get()) / 100)
+        self.eng.set_gain("vocalcut", 1.0 if self.vocal_cut.get() else 0.0)
         self.eng.bgm_on = bool(self.bgm_on.get())
         self.eng.bgm_trim_ms = float(self.bgm_trim.get())
         try:
@@ -1440,18 +1467,49 @@ class App:
         self.button(row, "取消", w.destroy, size=9).pack(side="right", padx=6)
         return w
 
+    # ---- 🔒 鎖住的旋鈕（降噪、去齒音、避讓）
+    LOCK_NAMES = {"gate": "降噪", "deess": "去齒音", "duck": "避讓"}
+
+    def _lock_var(self, k):
+        return {"gate": self.gate, "deess": self.deess}.get(k) or self.polish[k]
+
+    def _lock_box(self, parent, k):
+        return tk.Checkbutton(parent, text="鎖", variable=self.lock_on[k], command=lambda: self.on_lock(k),
+                              bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD,
+                              activeforeground=C_TXT, font=(FONT, 8), bd=0, padx=0, pady=0)
+
+    def _enforce_locks(self):
+        """鎖住的旋鈕：不管哪裡改到（一鍵、切效果、復原、場景），都還原成鎖住的值。"""
+        for k, on in self.lock_on.items():
+            var = self._lock_var(k)
+            if on.get():
+                lv = float(self.lock_val[k].get())
+                if lv < 0:
+                    lv = float(var.get())
+                    self.lock_val[k].set(lv)
+                if abs(float(var.get()) - lv) > 1e-9:
+                    var.set(lv)
+
     def _refresh_gate_lock(self):
-        try:
-            self.gate_scale.state(["disabled"] if self.gate_lock.get() else ["!disabled"])
-        except Exception:
-            pass
+        for k, sc in self.lock_scales.items():
+            try:
+                sc.state(["disabled"] if self.lock_on[k].get() else ["!disabled"])
+            except Exception:
+                pass
+
+    def on_lock(self, k):
+        var = self._lock_var(k)
+        self.lock_val[k].set(float(var.get()) if self.lock_on[k].get() else -1.0)
+        self._refresh_gate_lock()
+        self.schedule_save()
+        if hasattr(self, "msg"):
+            nm = self.LOCK_NAMES[k]
+            self.msg.config(text=("🔒 %s已鎖住在 %.0f%%：所有效果都用這個，下次打開也一樣；一鍵、復原、載入設定都不會改到，按「鎖」才會解開。"
+                                  % (nm, float(var.get()))) if self.lock_on[k].get() else "🔓 %s已解鎖。" % nm, fg=C_SUB)
+        self.apply()
 
     def on_gate_lock(self):
-        self._gate_locked_v = float(self.gate.get()) if self.gate_lock.get() else None
-        self._refresh_gate_lock()
-        if hasattr(self, "msg"):
-            self.msg.config(text=("🔒 降噪已鎖住在 %.0f%%：所有效果（包含無效果）都用這個，一鍵、復原、載入設定都不會改到它。"
-                                  % float(self.gate.get())) if self.gate_lock.get() else "🔓 降噪已解鎖。", fg=C_SUB)
+        self.on_lock("gate")
 
     def _set_gate(self, v):
         if not self.gate_lock.get():
@@ -1684,6 +1742,13 @@ class App:
             self.card.set(1)
         self.apply()
 
+    def toggle_vocal_cut(self):
+        self.vocal_cut.set(0 if self.vocal_cut.get() else 1)
+        if hasattr(self, "msg"):
+            self.msg.config(text="🎤 去人聲開：伴奏裡站在正中間的原唱會被消掉（左右聲道不一樣的伴奏、原唱的回音可能留一點點）。"
+                            if self.vocal_cut.get() else "🎤 去人聲關：伴奏恢復原本。", fg=C_SUB)
+        self.apply()
+
     def toggle_bgm(self):
         self.bgm_on.set(0 if self.bgm_on.get() else 1)
         self.apply()
@@ -1701,6 +1766,9 @@ class App:
         c = C_GREEN if b else C_BTN
         self.btn_bgm.config(text="🎵 伴奏：開" if b else "🔇 伴奏：關", bg=c, activebackground=c,
                             fg=C_DARKTXT if b else C_TXT)
+        v = bool(self.vocal_cut.get())
+        c = C_YELLOW if v else C_BTN
+        self.btn_vcut.config(text="🎤 去人聲：開" if v else "🎤 去人聲", bg=c, activebackground=c, fg=C_DARKTXT if v else C_TXT)
         if hasattr(self, "listen_btns"):
             for m, lb in enumerate(self.listen_btns):
                 sel = int(self.listen.get()) == m
@@ -1738,6 +1806,7 @@ class App:
             messagebox.showinfo("錄音", "請先按「開始」。")
             return
         if self.eng.recording:
+            self._take_rollover()                          # 錄超過 5 分鐘：前面錄滿的那段先放進清單
             secs = self.eng.stop_recording()
             self.btn_rec.config(text="● 錄音", bg=C_BTN, activebackground=C_BTN)
             wet, dry = self.eng.get_recording("wet"), self.eng.get_recording("dry")
@@ -1745,19 +1814,30 @@ class App:
                 self.rec_label.config(text="沒有錄到聲音")
                 return
             voice, bgm = self.eng.get_recording("voice"), self.eng.get_recording("bgm")
-            self._take_no += 1
-            name = "第 %d 段　%s　%.1f 秒" % (self._take_no, datetime.datetime.now().strftime("%H:%M:%S"), secs)
-            self.takes.append(dict(name=name, wet=wet, dry=dry, voice=voice, bgm=bgm, secs=secs,
-                                   trim=float(self.bgm_trim.get())))
-            if len(self.takes) > 30:                       # 最多暫存 30 段，太舊的自動移除
-                self.takes.pop(0)
-            self.refresh_takes(select=len(self.takes) - 1)
+            name = self._add_take(dict(wet=wet, dry=dry, voice=voice, bgm=bgm), secs)
             self.rec_label.config(text="已暫存「%s」，可以再錄下一段" % name.split("　")[0])
         else:
             if self.eng.playing:
                 self.eng.stop_play()
             self.eng.start_recording()
             self.btn_rec.config(text="■ 停止錄音", bg="#d9534f", activebackground="#d9534f")
+
+    def _add_take(self, d, secs, cont=False):
+        self._take_no += 1
+        name = "第 %d 段　%s　%s%s" % (self._take_no, datetime.datetime.now().strftime("%H:%M:%S"), fmt_time(secs),
+                                     "（滿 5 分鐘自動接下一段）" if cont else "")
+        self.takes.append(dict(name=name, wet=d["wet"], dry=d["dry"], voice=d.get("voice"), bgm=d.get("bgm"), secs=secs,
+                               trim=float(self.bgm_trim.get())))
+        if len(self.takes) > 30:                       # 最多暫存 30 段，太舊的自動移除
+            self.takes.pop(0)
+        self.refresh_takes(select=len(self.takes) - 1)
+        return name
+
+    def _take_rollover(self):
+        """錄滿 5 分鐘時引擎會無縫接著錄：把錄滿的那段拿出來放進清單。"""
+        d = self.eng.take_done() if hasattr(self.eng, "take_done") else None
+        if d and len(d.get("wet", [])):
+            self._add_take(d, len(d["wet"]) / engine.SR, cont=True)
 
     def refresh_takes(self, select=None):
         self.take_list.delete(0, "end")
@@ -1767,6 +1847,8 @@ class App:
             self.take_list.selection_clear(0, "end")
             self.take_list.selection_set(select)
             self.take_list.see(select)
+        if hasattr(self, "seek"):
+            self._seek_reset()
 
     def selected_take(self):
         sel = self.take_list.curselection()
@@ -1807,11 +1889,14 @@ class App:
             messagebox.showinfo("聽錄音", "還沒有錄音。")
             return
         data = self.take_mix(self.takes[i]) if which == "wet" else self.takes[i][which]
-        if not self.eng.play_array(data):
+        start = int(max(0.0, float(self.seek_var.get())) * engine.SR) if getattr(self, "_seek_take", None) == i else 0
+        if start >= len(data) - 480:
+            start = 0
+        if not self.eng.play_array(data[start:]):
             messagebox.showinfo("聽錄音", "請先按「開始」才能在耳機播放。")
             return
         self._play_which = which
-        self._play_take = (i, time.time(), 0) if which == "wet" else None
+        self._play_take = (i, time.time(), start)
         self.rec_label.config(text="播放中：" + self.takes[i]["name"] + "（可以邊聽邊拉「伴奏對齊」）")
         self.refresh_buttons()
 
@@ -1830,13 +1915,64 @@ class App:
         if pt is None or not self.eng.playing:
             return
         i, t0, off = pt
-        if i >= len(self.takes):
+        if i >= len(self.takes) or self._play_which != "wet":
             return
         pos = off + int((time.time() - t0) * engine.SR)
         mix = self.take_mix(self.takes[i])
         if pos < len(mix) - 480:
             self.eng.play_array(mix[pos:])
             self._play_take = (i, time.time(), pos)
+
+    # ---- 錄音的進度條（可以拉到想聽的地方）
+    def _seek_reset(self):
+        i = self.selected_take()
+        self._seek_take = i
+        secs = self.takes[i]["secs"] if i is not None and i < len(self.takes) else 0
+        self.seek.config(to=max(0.1, secs))
+        self.seek_var.set(0.0)
+        self._set_text(self.seek_lbl, "0:00 / %s" % fmt_time(secs))
+
+    def _play_now_pos(self):
+        import time
+        pt = getattr(self, "_play_take", None)
+        if pt is None or not self.eng.playing:
+            return None
+        i, t0, off = pt
+        return i, (off + (time.time() - t0) * engine.SR) / engine.SR
+
+    def _tick_seek(self):
+        if not hasattr(self, "seek") or self._seeking:
+            return
+        p = self._play_now_pos()
+        if p is None:
+            return
+        i, sec = p
+        if getattr(self, "_seek_take", None) != i:
+            self.take_list.selection_clear(0, "end"); self.take_list.selection_set(i)
+            self._seek_reset()
+        secs = self.takes[i]["secs"] if i < len(self.takes) else 0
+        self.seek_var.set(min(sec, secs))
+        self._set_text(self.seek_lbl, "%s / %s" % (fmt_time(sec), fmt_time(secs)))
+
+    def _seek_done(self):
+        """放開進度條：播放中就從那裡接著播；沒在播就記住，按「聽」從那裡開始。"""
+        import time
+        self._seeking = False
+        i = self.selected_take()
+        if i is None:
+            return
+        if getattr(self, "_seek_take", None) != i:
+            self._seek_take = i
+        sec = float(self.seek_var.get())
+        secs = self.takes[i]["secs"]
+        self._set_text(self.seek_lbl, "%s / %s" % (fmt_time(sec), fmt_time(secs)))
+        if self.eng.playing and getattr(self, "_play_take", None) is not None:
+            which = self._play_which or "wet"
+            data = self.take_mix(self.takes[i]) if which == "wet" else self.takes[i][which]
+            pos = int(sec * engine.SR)
+            if pos < len(data) - 480:
+                self.eng.play_array(data[pos:])
+                self._play_take = (i, time.time(), pos)
 
     def delete_take(self):
         i = self.selected_take()
@@ -1943,7 +2079,12 @@ class App:
             elif self.msg.cget("fg") == "#ff7b72":
                 self.msg.config(text="運作中。", fg=C_SUB)
             if e.recording:
-                self.rec_label.config(text="錄音中… %.1f 秒" % (e.rec_samples / engine.SR))
+                rs = e.rec_samples / engine.SR
+                if rs > 240 and hasattr(e, "rec_prepare"):
+                    e.rec_prepare()                   # 快滿 5 分鐘：先準備好，滿了會無縫接下一段
+                self._take_rollover()
+                self.rec_label.config(text="錄音中… %s（每 5 分鐘自動分一段，不會停）" % fmt_time(rs))
+            self._tick_seek()
             if not e.playing and self._play_which is not None:
                 self._play_which = None
                 self._play_take = None

@@ -47,6 +47,12 @@ LIB.papa_play.restype = _I
 LIB.papa_rec_copy.argtypes = [_I, ctypes.POINTER(ctypes.c_float), _I]
 LIB.papa_rec_copy.restype = _I
 LIB.papa_rec_len.restype = _I
+LIB.papa_rec_prepare.argtypes = []
+LIB.papa_rec_done_len.restype = _I
+LIB.papa_rec_done_copy.argtypes = [_I, ctypes.POINTER(ctypes.c_float), _I]
+LIB.papa_rec_done_copy.restype = _I
+LIB.papa_rec_done_release.argtypes = [_I]
+LIB.papa_test_rec_max.argtypes = [_D]
 LIB.papa_play_buffer.argtypes = [ctypes.POINTER(ctypes.c_float), _I]
 LIB.papa_play_buffer.restype = _I
 LIB.papa_test_bgm_sim.argtypes = [_I, _I, _I, _D, _D, _I]
@@ -342,6 +348,23 @@ class Engine:
         buf = np.zeros(max(n, 1), np.float32)
         k = LIB.papa_rec_copy({"wet": 0, "dry": 1, "voice": 2, "bgm": 3}[which], buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), n)
         return buf[:k]
+
+    def rec_prepare(self):
+        """錄很久時先準備備用的一組（錄滿 5 分鐘會無縫接下去）。"""
+        LIB.papa_rec_prepare()
+
+    def take_done(self):
+        """錄滿 5 分鐘、自動接下去錄時，前面錄滿的那一段（沒有就 None）。"""
+        n = LIB.papa_rec_done_len()
+        if n <= 0:
+            return None
+        out = {}
+        for k, w in (("wet", 0), ("dry", 1), ("voice", 2), ("bgm", 3)):
+            buf = np.zeros(n, np.float32)
+            m = LIB.papa_rec_done_copy(w, buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), n)
+            out[k] = buf[:m]
+        LIB.papa_rec_done_release(1 if self.recording else 0)
+        return out
 
     def get_recording(self, which):
         """取出最近一次錄音：'wet' 直播混音／'dry' 原聲／'voice' 處理後人聲／'bgm' 伴奏。"""

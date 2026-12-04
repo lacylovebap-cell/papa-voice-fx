@@ -358,5 +358,23 @@ for rr, ww in ((480, 128), (128, 480), (480, 480)):
     fl, amp = ring_tone(rr, ww, 60)
     check("對時緩衝音高不抖（讀 %d／寫 %d）" % (rr, ww), fl < 0.1 and amp > 0.45, "抖動 %.3f%%、最小音量 %.2f" % (fl, amp))
 
+
+# 🎤 去人聲：中間的人聲消掉，左右不一樣的樂器和低音留著
+from dsp import Biquad as _BQ
+tt = np.arange(SR * 2) / SR
+voice = 0.3 * np.sin(2 * np.pi * 440 * tt)                 # 原唱（在正中間）
+gl, gr = 0.2 * np.sin(2 * np.pi * 660 * tt), 0.2 * np.sin(2 * np.pi * 990 * tt)   # 左右各自的樂器
+bass = 0.3 * np.sin(2 * np.pi * 60 * tt)                   # 低音（也在中間）
+L, R = voice + gl + bass, voice + gr + bass
+lps = [_BQ("lp", 160, SR, q=0.707), _BQ("lp", 160, SR, q=0.707)]
+out = engine.vocal_cut(L, R, 1.0, lps)[SR // 2:]
+def amp(x, f):
+    t2 = np.arange(len(x)) / SR
+    return 2 * abs(np.mean(x * np.exp(-2j * np.pi * f * t2)))
+check("去人聲：中間的原唱幾乎消掉", amp(out, 440) < 0.03, "原唱剩 %.3f" % amp(out, 440))
+check("去人聲：左右的樂器、低音都還在", amp(out, 660) > 0.1 and amp(out, 990) > 0.1 and amp(out, 60) > 0.2,
+      "660=%.2f 990=%.2f 60=%.2f" % (amp(out, 660), amp(out, 990), amp(out, 60)))
+lps = [_BQ("lp", 160, SR, q=0.707), _BQ("lp", 160, SR, q=0.707)]
+check("去人聲關：伴奏原封不動", np.allclose(engine.vocal_cut(L, R, 0.0, lps), 0.5 * (L + R)))
 print("\n全部通過" if not fails else f"\n{fails} 項失敗")
 sys.exit(1 if fails else 0)

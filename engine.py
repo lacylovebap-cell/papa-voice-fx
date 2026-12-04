@@ -174,6 +174,9 @@ class BackingCapture:
         self.level = 0.0
         self.max_chunk = 0
         self.th = None
+        self.vc_amt = 0.0
+        from dsp import Biquad
+        self.vc_lp = [Biquad("lp", 160, SR, q=0.707), Biquad("lp", 160, SR, q=0.707)]
 
     def start(self):
         if sc is None:
@@ -197,7 +200,10 @@ class BackingCapture:
                     if d is None or len(d) == 0:
                         continue
                     self.max_chunk = max(self.max_chunk, len(d))
-                    mono = d.mean(axis=1).astype(np.float32) if d.ndim > 1 else d.astype(np.float32)
+                    if d.ndim > 1 and d.shape[1] >= 2:
+                        mono = vocal_cut(d[:, 0], d[:, 1], self.vc_amt, self.vc_lp).astype(np.float32)
+                    else:
+                        mono = d.astype(np.float32).reshape(-1)
                     self.level = float(np.max(np.abs(mono)))
                     self.ring.write(mono)
         except Exception as e:
@@ -209,6 +215,15 @@ class BackingCapture:
         if self.th is not None:
             self.th.join(timeout=1.0)
         self.th = None
+
+
+def vocal_cut(L, R, amt, lps):
+    """🎤 去人聲：中間的人聲左右相減消掉，低音用低通補回來（和 C++ 引擎相同）。amt 0＝原本。"""
+    mid = 0.5 * (L + R)
+    low = lps[1](lps[0](mid))
+    if amt <= 0.001:
+        return mid
+    return (1.0 - amt) * mid + amt * (0.5 * (L - R) * 1.4 + low)
 
 
 def rescan():
@@ -312,6 +327,16 @@ class Engine:
     def has_recording(self):
         return self.rec_data["wet"] is not None
 
+    def rec_prepare(self):
+        pass
+
+    def take_done(self):
+        d = getattr(self, "_done", None)
+        if not d:
+            return None
+        self._done = None
+        return {k: (np.concatenate(v) if v else np.zeros(0, np.float32)) for k, v in d.items()}
+
     def play(self, which="wet"):
         """在監聽（耳機）播放錄音。which: 'wet'＝處理後，'dry'＝原聲。"""
         d = self.rec_data.get(which)
@@ -359,6 +384,8 @@ class Engine:
 
     def set_gain(self, name, value):
         self.gains[name] = float(value)
+        if name == "vocalcut" and self.backing is not None:
+            self.backing.vc_amt = float(value)
 
     # ---- 回呼
     def _in_cb(self, indata, frames, time_info, status):
@@ -421,6 +448,9 @@ class Engine:
                 bg_mon = bg_mon * g
             gma = self.gains.get("master", 1.0)     # 總音量：直播、錄音、耳機一起
             out_mix = self.lim_out.process((y * self.gains["out"] + bg_mix) * gma)
+            if self.recording and self.rec_samples >= self.rec_max:     # 錄滿 5 分鐘：這段交出去，接著錄下一段
+                self._done = dict(wet=self.rec_wet, dry=self.rec_dry, voice=self.rec_voice, bgm=self.rec_bgm)
+                self.rec_wet, self.rec_dry, self.rec_voice, self.rec_bgm, self.rec_samples = [], [], [], [], 0
             if self.recording and self.rec_samples < self.rec_max:
                 self.rec_wet.append(out_mix.astype(np.float32))
                 self.rec_dry.append(dry.copy())
@@ -585,6 +615,7 @@ class Engine:
             try:
                 self.bgm_ring = Ring(max(self.block * 32, SR // 2))
                 self.backing = BackingCapture(backing, self.bgm_ring, self.block)
+                self.backing.vc_amt = self.gains.get("vocalcut", 0.0)
                 self.backing.start()
             except Exception as e:
                 self.backing_error = str(e)

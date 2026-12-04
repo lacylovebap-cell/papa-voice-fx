@@ -63,12 +63,15 @@ struct Ring {
     double margin = 48.0;                  // 讀取時至少多留幾個樣本（耳機「最低延遲」時會調小）
     double safety = 1.0;                   // 兩邊區塊時間一樣時多留一個寫入區塊（0＝不留，延遲最低）
     double clean = 0;                      // 多久沒斷了（秒）：一直沒斷就慢慢把多存的還回來（延遲回到最低）
+    size_t fail_floor = 0;                 // 上次斷掉時存的量：之後不會再降到這以下（不會「降→斷→升」一直循環啵啵）
+    double fail_age = 0;
+    long soft = 0;                         // 差一點點不夠時：拉長一點補上（不出聲音的洞＝不啵）
     std::mutex m;
     explicit Ring(size_t c = 1 << 16) : buf(c, 0.f), cap(c) {}
     void clear() {
         std::lock_guard<std::mutex> g(m);
         r = w = n = 0; frac = 0; primed = false; fade_in = false;
-        wmax = 0; lo = hi = avg = 0; dr = 0; extra = 0;
+        wmax = 0; lo = hi = avg = 0; dr = 0; extra = 0; fail_floor = 0; fail_age = 0; clean = 0; soft = 0;
     }
     void write(const float* x, size_t k) {
         std::lock_guard<std::mutex> g(m);
@@ -100,6 +103,27 @@ struct Ring {
             if ((double)n > S) drop_to((size_t)S);   // 開始時存太多：先跳掉（這時還沒出聲），不用之後慢慢追
             lo = hi = avg = (double)n;
         }
+        if ((double)n < (double)mcount * (1.0 + std::fabs(dr)) + 4.0 && n >= mcount * 3 / 4 + 4 && primed && !fade_in) {
+            // 差一點點：把手上的聲音稍微拉長補滿這一塊（音高只低一點點、一下下），不要出現空洞
+            const double ratio = (double)(n - 4) / (double)mcount;
+            double pos = frac;
+            for (size_t i = 0; i < mcount; i++) {
+                size_t i0 = (size_t)pos; double t = pos - (double)i0;
+                size_t b = r + i0 + cap;
+                double y0 = at(b - 1), y1 = at(b), y2 = at(b + 1), y3 = at(b + 2);
+                double c1 = 0.5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3, c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+                out[i] = (float)(((c3 * t + c2) * t + c1) * t + y1);
+                pos += ratio;
+            }
+            size_t used = std::min((size_t)pos, n);
+            frac = pos - (double)(size_t)pos;
+            r = (r + used) % cap; n -= used;
+            soft++;
+            fail_floor = std::max(fail_floor, extra + EXTRA_STEP / 2);
+            extra = std::min<size_t>(std::max(extra + EXTRA_STEP / 2, fail_floor), 1536);
+            clean = 0; fail_age = 0;
+            return;
+        }
         if ((double)n < (double)mcount * (1.0 + std::fabs(dr)) + 4.0) {
             size_t k = std::min(n > 0 ? n - 1 : 0, mcount);
             for (size_t i = 0; i < k; i++) { out[i] = buf[r] * (1.f - (float)i / (float)std::max<size_t>(k, 1)); r = (r + 1) % cap; }
@@ -108,11 +132,13 @@ struct Ring {
             underruns++;
             primed = false;
             extra = std::min<size_t>(extra + EXTRA_STEP, 1536);
-            clean = 0;
+            fail_floor = std::max(fail_floor, extra);
+            clean = 0; fail_age = 0;
             return;
         }
-        clean += dt;
-        if (clean > 5.0 && extra > 0) { extra -= std::min<size_t>(extra, 32); clean = 0; }
+        clean += dt; fail_age += dt;
+        if (fail_age > 120.0 && fail_floor > 0) { fail_floor -= std::min<size_t>(fail_floor, 16); fail_age = 0; }   // 很久都沒事才慢慢再試低一點
+        if (clean > 5.0 && extra > fail_floor) { extra -= std::min<size_t>(extra - fail_floor, 16); clean = 0; }
         double S = std::max((double)target, floor_target(mcount));
         if ((double)n > 4.0 * S + 2.0 * (double)wmax + (double)mcount) {   // 累積太多（裝置卡住後一次湧進來）：跳過
             drop_to((size_t)S);
@@ -163,6 +189,9 @@ struct Engine {
     std::vector<std::pair<std::string, double>> pending;
     double g_inp = 1, g_mon = 1, g_dry = 0, g_out = 1, g_bgm = 0.8;
     double g_master = 1;   // 總音量：直播、錄音、耳機一起（三個永遠一樣大）
+    // 🎤 去人聲（伴奏有原唱時）：中間的人聲左右相減消掉，低音（鼓、貝斯，通常也在中間）用低通補回來
+    std::atomic<double> vocal_cut{0.0};
+    Biquad vc_lp1{BQ_LP, 160, 48000, 0, 0.707}, vc_lp2{BQ_LP, 160, 48000, 0, 0.707};
     double mon_lat = 0.5;  // 耳機延遲：0＝最低延遲（可能偶爾啵）～1＝最穩（只影響不同聲卡時的耳機）
     double g_monbgm = 1;   // 只有耳機裡的伴奏大小（方便抓節拍），直播和錄音不變
     double g_monrv = 1;    // 只有耳機裡的混響大小（混響會拖拍，可以自己聽小一點），直播和錄音不變
@@ -223,6 +252,11 @@ struct Engine {
     std::atomic<size_t> rec_n{0};
     std::atomic<bool> recording{false};
     size_t rec_max = (size_t)SR * 60 * 5;
+    // 錄滿 5 分鐘不停：換到備用的一組繼續錄（不會漏），錄滿的那段等程式拿去放進清單
+    std::vector<float> sp_wet, sp_dry, sp_voice, sp_bgm;
+    std::atomic<bool> spare_ok{false}, done_ready{false};
+    size_t done_len = 0;
+    std::mutex rec_m;
     size_t rec_len = 0;
     std::vector<float> play_buf;
     std::atomic<bool> playing{false};
@@ -265,6 +299,7 @@ struct Engine {
         else if (k == "g_out") g_out = v;
         else if (k == "g_master") g_master = v;
         else if (k == "g_monbgm") g_monbgm = v;
+        else if (k == "g_vocalcut") vocal_cut.store(std::max(0.0, std::min(1.0, v)));
         else if (k == "g_monlat") {
             double nv = std::max(0.0, std::min(1.0, v));
             if (nv < mon_lat - 0.05) mon_target = (size_t)block * 2;   // 往「最快」拉：之前為了穩多留的先拿掉
@@ -431,6 +466,20 @@ struct Engine {
                 rec_voice[n0 + i] = (float)(tmp_y[i] * g_out * g_master); rec_bgm[n0 + i] = (float)(bg_mix[i] * g_master);
             }
             rec_n.store(n0 + k);
+            if (k < (size_t)frames && spare_ok.load() && !done_ready.load() && rec_m.try_lock()) {
+                rec_wet.swap(sp_wet); rec_dry.swap(sp_dry); rec_voice.swap(sp_voice); rec_bgm.swap(sp_bgm);
+                done_len = n0 + k;
+                spare_ok.store(false);
+                done_ready.store(true);
+                size_t r = (size_t)frames - k;
+                for (size_t i = 0; i < r; i++) {
+                    size_t j = k + i;
+                    rec_wet[i] = tmp_out[j]; rec_dry[i] = tmp_in[j];
+                    rec_voice[i] = (float)(tmp_y[j] * g_out * g_master); rec_bgm[i] = (float)(bg_mix[j] * g_master);
+                }
+                rec_n.store(r);
+                rec_m.unlock();
+            }
         }
 
         // 耳機
@@ -535,7 +584,14 @@ struct Engine {
         if ((int)frames > e->bgm_in_max.load()) e->bgm_in_max.store((int)frames);
         float* m = e->bgm_tmp.data();
         float pk = 0;
-        for (ma_uint32 i = 0; i < frames; i++) { m[i] = 0.5f * (x[2 * i] + x[2 * i + 1]); pk = std::max(pk, std::fabs(m[i])); }
+        const double vc = e->vocal_cut.load();
+        for (ma_uint32 i = 0; i < frames; i++) {
+            double L = x[2 * i], R = x[2 * i + 1], mid = 0.5 * (L + R);
+            double low = e->vc_lp2.tick(e->vc_lp1.tick(mid));          // 一直算（切換時不會啵）
+            double v = mid;
+            if (vc > 0.001) v = (1.0 - vc) * mid + vc * (0.5 * (L - R) * 1.4 + low);
+            m[i] = (float)v; pk = std::max(pk, std::fabs(m[i]));
+        }
         e->lv_bgm_cap.store(pk);
         e->bgm_ring.write(m, frames);
     }
@@ -768,7 +824,15 @@ PAPA_API void papa_status(double* o) {
 }
 
 PAPA_API void papa_rec_start() { Engine& e = E(); e.playing = false; e.rec_n = 0; e.recording = true; }
-PAPA_API double papa_rec_stop() { Engine& e = E(); e.recording = false; e.rec_len = e.rec_n; return (double)e.rec_len / SR; }
+PAPA_API double papa_rec_stop() {
+    Engine& e = E(); e.recording = false; e.rec_len = e.rec_n;
+    std::lock_guard<std::mutex> g(e.rec_m);
+    if (!e.done_ready.load()) {     // 備用的那組用不到了：放掉記憶體
+        std::vector<float>().swap(e.sp_wet); std::vector<float>().swap(e.sp_dry);
+        std::vector<float>().swap(e.sp_voice); std::vector<float>().swap(e.sp_bgm); e.spare_ok.store(false);
+    }
+    return (double)e.rec_len / SR;
+}
 PAPA_API int papa_rec_has() { return E().rec_len > 0 ? 1 : 0; }
 
 // which: 0=處理後（直播出去的聲音） 1=原聲
@@ -804,6 +868,36 @@ PAPA_API int papa_rec_copy(int which, float* out, int cap) {
     return n;
 }
 PAPA_API int papa_rec_len() { return (int)E().rec_len; }
+// 錄很久：先準備好備用的一組（在程式這邊配記憶體，不在聲音那條線上做）
+PAPA_API void papa_rec_prepare() {
+    Engine& e = E();
+    std::lock_guard<std::mutex> g(e.rec_m);
+    if (e.spare_ok.load() || e.done_ready.load()) return;
+    e.sp_wet.assign(e.rec_max, 0.f); e.sp_dry.assign(e.rec_max, 0.f);
+    e.sp_voice.assign(e.rec_max, 0.f); e.sp_bgm.assign(e.rec_max, 0.f);
+    e.spare_ok.store(true);
+}
+// 錄滿的那段：長度（0＝沒有）、拿出來、拿完放掉
+PAPA_API int papa_rec_done_len() { Engine& e = E(); return e.done_ready.load() ? (int)e.done_len : 0; }
+PAPA_API int papa_rec_done_copy(int which, float* out, int cap) {
+    Engine& e = E();
+    std::lock_guard<std::mutex> g(e.rec_m);
+    if (!e.done_ready.load()) return 0;
+    const std::vector<float>& s = which == 0 ? e.sp_wet : which == 1 ? e.sp_dry : which == 2 ? e.sp_voice : e.sp_bgm;
+    int n = (int)std::min<size_t>(e.done_len, (size_t)cap);
+    std::memcpy(out, s.data(), sizeof(float) * (size_t)n);
+    return n;
+}
+PAPA_API void papa_rec_done_release(int keep_spare) {
+    Engine& e = E();
+    std::lock_guard<std::mutex> g(e.rec_m);
+    e.done_ready.store(false);
+    if (keep_spare && e.recording.load()) e.spare_ok.store(true);     // 同一組再拿來當備用，不用重配
+    else { std::vector<float>().swap(e.sp_wet); std::vector<float>().swap(e.sp_dry);
+           std::vector<float>().swap(e.sp_voice); std::vector<float>().swap(e.sp_bgm); e.spare_ok.store(false); }
+}
+// 測試用：把錄音上限改小（秒）
+PAPA_API void papa_test_rec_max(double secs) { Engine& e = E(); e.rec_max = (size_t)(secs * SR); }
 
 // 測試用：模擬「伴奏每次送來 w 個樣本、耳機每次要 r 個樣本」，兩邊時鐘差 ppm，跑 secs 秒，回傳伴奏斷掉次數。
 // adaptive=0 用舊的固定緩衝（3 個區塊），1 用新的自動緩衝。

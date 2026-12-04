@@ -16,8 +16,8 @@ from tkinter import ttk
 MINI_FONT = 8
 MINI_FX = [("無", None), ("說話", "talk"), ("修音", "sing"), ("電音", "electro"),
            ("電話", "phone"), ("答錄", "machine"), ("機器", "robot")]
-MINI_OC_DEFAULT = ["CD", "流行", "甜歌", "抒情", "古風"]
-MINI_OC_SLOTS = 5
+MINI_OC_DEFAULT = ["CD", "流行", "甜歌", "抒情", "古風", "悲傷", "說唱", "御姐說唱", "破碎感", "清唱"]
+MINI_OC_SLOTS = 10        # 縮小版的一鍵：兩排、每排 5 個
 MINI_SCALE_MIN, MINI_SCALE_MAX = 0.8, 3.0
 
 
@@ -219,7 +219,8 @@ class MiniWindow:
         right.pack(side="left", padx=(3, 0), anchor="n")
         self.vals = {}
         for name, var, lo, hi in (("伴奏", a.g_bgm, 0, 200), ("耳伴", a.g_monbgm, 50, 300),
-                                  ("耳混", a.g_monrv, 0, 100), ("混響", a.g_rvall, 0, 200)):
+                                  ("耳混", a.g_monrv, 0, 100), ("混響", a.g_rvall, 0, 200),
+                                  ("耳延", a.g_monlat, 0, 100)):
             r = tk.Frame(right, bg=A.C_BG)
             r.pack(fill="x")
             self._lbl(r, name, width=3, anchor="w").pack(side="left")
@@ -239,6 +240,17 @@ class MiniWindow:
             b.grid(row=0, column=i, sticky="ew", padx=(0, 1))
             fx.columnconfigure(i, weight=1)
             self.fx_btns[key] = b
+
+        # 常用開關：伴奏、去人聲、變聲、復原上一個一鍵
+        sw = tk.Frame(w, bg=A.C_BG)
+        sw.pack(fill="x", padx=2, pady=(0, 1))
+        self.sw_btns = {}
+        for i, (key, t, cmd) in enumerate((("bgm", "伴奏", a.toggle_bgm), ("vcut", "去人聲", a.toggle_vocal_cut),
+                                           ("card", "變聲", a.toggle_card), ("undo", "↶復原", a.undo_style))):
+            b = self._btn(sw, t, cmd)
+            b.grid(row=0, column=i, sticky="ew", padx=(0, 1))
+            sw.columnconfigure(i, weight=1)
+            self.sw_btns[key] = b
 
         oc = tk.Frame(w, bg=A.C_BG)
         oc.pack(fill="x", padx=2, pady=(0, 2))
@@ -275,9 +287,9 @@ class MiniWindow:
             c.destroy()
         self.oc_btns = {}
         for i, k in enumerate(self.oc_visible()):
-            b = self._btn(self.oc_frame, k[:2], lambda kk=k: self.app.apply_style(kk))
-            b.grid(row=0, column=i, sticky="ew", padx=(0, 1))
-            self.oc_frame.columnconfigure(i, weight=1)
+            b = self._btn(self.oc_frame, k, lambda kk=k: self.app.apply_style(kk))
+            b.grid(row=i // 5, column=i % 5, sticky="ew", padx=(0, 1), pady=(0, 1))
+            self.oc_frame.columnconfigure(i % 5, weight=1, uniform="oc")
             self.oc_btns[k] = b
 
     def choose_oc(self):
@@ -339,6 +351,9 @@ class MiniWindow:
         for k, b in self.oc_btns.items():
             on = k == st and cur is not None
             b.config(bg=A.C_ACCENT if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
+        for key, on in (("bgm", bool(a.bgm_on.get())), ("vcut", bool(a.vocal_cut.get())), ("card", bool(a.card.get()))):
+            col = {"bgm": A.C_GREEN, "vcut": A.C_YELLOW, "card": A.C_PINK}[key]
+            self.sw_btns[key].config(bg=col if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
         rec = bool(getattr(e, "recording", False))
         self.rec_cv.itemconfig(self.rec_dot, fill=A.C_PINK if rec else A.C_BTN)
         self.rec_cv.itemconfig(self.rec_in, fill=A.C_DARKTXT if rec else A.C_PINK)
