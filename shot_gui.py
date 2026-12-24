@@ -16,12 +16,10 @@ if app.NATIVE:
     app.engine.LIB.papa_set(b"test_tone_hz", 220.0)
 root = tk.Tk()
 a = app.App(root)
-root.geometry("1040x900+0+0")
+root.geometry("790x720+0+0")
 a.refresh_devices(True)
 a.start_engine(0)
-a.scenes = {"怕怕專屬一": a.scene_snapshot(), "怕怕說唱": a.scene_snapshot()}
-a.current_scene = "怕怕專屬一"
-a.refresh_scene_bar()
+a.refresh_scene_bar()          # 沒存「我的設定」：最上面那條不出現（跟怕怕現在一樣）
 a.preset("electro")
 a.rv[1]["type"].set("大廳"); a.on_reverb_type(1)
 a.alpha.set(100); a.apply()
@@ -51,7 +49,12 @@ def shot(name, win=None):
 
 root.lift(); root.attributes("-topmost", True)
 shot("1_simple")
+# 打開會收起來的東西：裝置與聲道音量、去齒音／降噪／避讓、去人聲細調、進階設定
+if not a.dev_open:
+    a.toggle_dev()
+a.toggle_locks(); a.vocal_cut.set(1); a.apply(); a.toggle_adv()
 a.canvas.yview_moveto(1.0); shot("2_simple_bottom")
+a.toggle_adv(); a.toggle_locks(); a.vocal_cut.set(0); a.apply(); a.toggle_dev()
 a.open_mixer("fx"); shot("3_mixer_electro")
 a.open_mixer("rv", 1); shot("4_mixer_reverb")
 a.open_mixer("polish"); shot("5_mixer_polish")

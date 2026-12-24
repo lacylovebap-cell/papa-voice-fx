@@ -151,7 +151,7 @@ ONE_CLICK = {
 }
 DRY_POLISH = dict(loud=0.0, clarity=0.0, thick=0.0, widen=0.0, duck=0.0, deess=0.0)   # 無效果預設：乾淨、什麼都不加（連去齒音也不加）
 ONE_CLICK_SLOTS = 16      # 一鍵區：一排 4 個、最多 4 排（沒放東西的是「＋」空白格，可以存自己調的）
-ONE_CLICK_COLS = 4
+ONE_CLICK_COLS = 5        # 精簡版：一排 5 個，空白格收進「更多 ▾」
 CUSTOM_NAME_MAX = 8       # 自己取的一鍵名字：最多 4 個中文字（或 8 個英文／數字），按鈕才放得下
 
 
@@ -253,6 +253,51 @@ class Wave(tk.Canvas):
     def push(self, level):
         self.hist.append(min(1.0, max(0.0, level)))
         self.coords(self.line, *self._points())
+
+
+class Tip:
+    """滑鼠移上去才出現的小說明（取代一直顯示的灰色說明文字，版面比較乾淨）。"""
+
+    def __init__(self, widget, text=""):
+        self.widget, self.text, self.tw = widget, text, None
+        widget.bind("<Enter>", self.show, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress>", self.hide, add="+")
+
+    def cget(self, key):
+        return self.text if key == "text" else ""
+
+    def config(self, text=None, **kw):
+        if text is not None:
+            self.text = text
+    configure = config
+
+    def show(self, e=None):
+        if self.tw is not None or not self.text:
+            return
+        try:
+            x = self.widget.winfo_rootx() + 8
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+            tw = tk.Toplevel(self.widget)
+            tw.wm_overrideredirect(True)
+            try:
+                tw.attributes("-topmost", True)
+            except Exception:
+                pass
+            tk.Label(tw, text=self.text, bg="#101215", fg=C_TXT, font=(FONT, 9), justify="left", wraplength=320,
+                     padx=8, pady=4, highlightthickness=1, highlightbackground=C_LINE).pack()
+            tw.geometry("+%d+%d" % (x, y))
+            self.tw = tw
+        except Exception:
+            self.tw = None
+
+    def hide(self, e=None):
+        if self.tw is not None:
+            try:
+                self.tw.destroy()
+            except Exception:
+                pass
+            self.tw = None
 
 
 class App:
@@ -509,8 +554,7 @@ class App:
         except Exception:
             pass
         # ---- 最上面：我的設定（自己取名字的存檔，一鍵切換）
-        self.scene_bar = tk.Frame(self.root, bg=C_DEEP, padx=10, pady=6)
-        self.scene_bar.pack(fill="x")
+        self.scene_bar = tk.Frame(self.root, bg=C_DEEP, padx=10, pady=6)      # 有存「我的設定」才出現
         # ---- 兩頁：簡單／混音台
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True)
@@ -524,7 +568,7 @@ class App:
         canvas.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
-        wrap = tk.Frame(canvas, bg=C_BG, padx=14, pady=12)
+        wrap = tk.Frame(canvas, bg=C_BG, padx=10, pady=8)
         win = canvas.create_window((0, 0), window=wrap, anchor="nw")
         wrap.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
@@ -542,286 +586,276 @@ class App:
             self.root.bind_class(cls, "<MouseWheel>", _no_wheel_change)
         self.canvas = canvas
         self.wrap = wrap
-        # 視窗大小：不超過螢幕高度
+        # 視窗大小：精簡版（拉桿短、左右兩欄），不超過螢幕高度
         sh = self.root.winfo_screenheight()
-        self.root.geometry("1000x%d" % max(500, min(860, sh - 80)))
+        self.root.geometry("790x%d" % max(500, min(720, sh - 80)))
 
-        # ---- 頂部：開始＋變聲＋小狀態框（唱的音 → 送出去的音、目前功能）
+        # ---- 頂部：開始＋變聲＋（電音／修音時）唱的音→送出去的音＋縮小＋檢查更新
         top = tk.Frame(wrap, bg=C_BG)
         top.pack(fill="x")
-        self.btn_start = self.button(top, "▶ 開始", self.toggle, color=C_ACCENT, fg="white", size=12, width=7)
+        self.btn_start = self.button(top, "▶ 開始", self.toggle, color=C_ACCENT, fg="white", size=11, width=6)
         self.btn_start.pack(side="left", fill="y")
-        self.btn_card = self.button(top, "", self.toggle_card, size=10, width=16)
-        self.btn_card.pack(side="left", padx=8, fill="y")
+        self.btn_card = self.button(top, "", self.toggle_card, size=10, width=14)
+        self.btn_card.pack(side="left", padx=6, fill="y")
         self.mini = MiniWindow(self)
+        self.btn_update = tk.Button(top, text="⬆ 檢查更新", command=self.check_update, bg=C_BTN, fg=C_TXT, activebackground=C_BTN,
+                                    relief="flat", font=(FONT, 9, "bold"), cursor="hand2", bd=0, padx=8, pady=2)
+        self.btn_update.pack(side="right", fill="y", padx=(4, 0))
         self.btn_mini = self.button(top, "⤡ 縮小", self.mini.show, size=9)
         self.btn_mini.pack(side="right", fill="y")
-        sp = tk.Frame(top, bg=C_DEEP, padx=10, pady=4, highlightthickness=1, highlightbackground=C_LINE)
-        sp.pack(side="left", fill="y")
+        self.pitch_box = sp = tk.Frame(top, bg=C_DEEP, padx=8, pady=2, highlightthickness=1, highlightbackground=C_LINE)
         r1 = tk.Frame(sp, bg=C_DEEP)
-        r1.pack(anchor="w")
+        r1.pack(anchor="w", expand=True)
         self.label(r1, "唱", 8, C_SUB).pack(side="left")
-        self.st_in = self.label(r1, "—", 13, C_CYAN, True, width=4, anchor="w")
+        self.st_in = self.label(r1, "—", 12, C_CYAN, True, width=4, anchor="w")
         self.st_in.pack(side="left")
         self.label(r1, "→ 送", 8, C_SUB).pack(side="left")
-        self.st_out = self.label(r1, "—", 13, C_PINK, True, width=4, anchor="w")
+        self.st_out = self.label(r1, "—", 12, C_PINK, True, width=4, anchor="w")
         self.st_out.pack(side="left")
-        self.st_diff = self.label(r1, "", 8, C_SUB, anchor="w", width=12)
-        self.st_diff.pack(side="left", padx=(4, 0))
-        self.st_key = self.label(r1, "", 8, C_SUB, anchor="w", width=13)
+        self.st_diff = self.label(r1, "", 8, C_SUB, anchor="w", width=9)
+        self.st_diff.pack(side="left", padx=(2, 0))
+        self.st_key = self.label(r1, "", 8, C_SUB, anchor="w", width=10)
         self.st_key.pack(side="left")
-        self.st_funcs = self.label(sp, "", 8, C_SUB, anchor="w")
-        self.st_funcs.pack(anchor="w")
-        self.msg = self.label(wrap, "戴好耳機，按「開始」。", 9, C_SUB, anchor="w")
-        self.msg.pack(fill="x", pady=(4, 6))
+        self._pitch_shown = None
+        self.msg = self.label(wrap, "戴好耳機，按「開始」。", 9, C_SUB, anchor="w", justify="left", wraplength=740)
+        self.msg.pack(fill="x", pady=(3, 4))
 
-        # ---- 聲音管道：名稱／裝置／音量／跳動波形
-        box = tk.Frame(wrap, bg=C_CARD, padx=10, pady=8)
-        box.pack(fill="x")
-        self.label(box, "聲音管道", 10, C_ACCENT, True).grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 4))
-        self.cb_in = self._row(box, 1, "🎙 麥克風", self.dev_in, self.g_in, 200, C_CYAN, "inp")
-        self.cb_mon = self._row(box, 2, "🎧 耳機", self.dev_mon, self.g_mon, 100, C_GREEN, "mon")   # 耳機只能調小：聽到的＝錄到的
-        self.cb_out = self._row(box, 3, "📡 直播", self.dev_out, self.g_out, 150, C_PINK, "out")
-        self.cb_bgm = self._row(box, 4, "🎵 伴奏", self.dev_bgm, self.g_bgm, 150, C_YELLOW, "bgm")
-        bgmrow = tk.Frame(box, bg=C_CARD)
-        bgmrow.grid(row=5, column=1, columnspan=4, sticky="w", pady=(4, 0))
-        self.btn_bgm = self.button(bgmrow, "", self.toggle_bgm, size=9)
+        def card(parent, title=None, color=C_ACCENT):
+            f = tk.Frame(parent, bg=C_CARD, padx=8, pady=6)
+            f.pack(fill="x", pady=(0, 6))
+            hdr = tk.Frame(f, bg=C_CARD)
+            if title:
+                hdr.pack(fill="x")
+                hdr.head = self.label(hdr, title, 9, color, True)
+                hdr.head.pack(side="left")
+            return f, hdr
+
+        def srow(parent, r, text, var, lo, hi, color=C_TXT, bold=True, reset=None, tip=None, cmd=None, length=120):
+            """一條短短的拉桿：名字＋拉桿＋數字（＋↺）。拉桿固定短，視窗才能小。"""
+            lb = self.label(parent, text, 9 if bold else 8, color, bold, anchor="w")
+            lb.grid(row=r, column=0, sticky="w", pady=1)
+            sc = ttk.Scale(parent, from_=lo, to=hi, variable=var, orient="horizontal", length=length,
+                           command=cmd or (lambda v: self.apply_live()))
+            sc.grid(row=r, column=1, padx=(6, 4))
+            vl = self.label(parent, "", 8, C_SUB, width=7, anchor="w")
+            vl.grid(row=r, column=2, sticky="w")
+            var._fmt = (vl, "{:.0f}%")
+            if reset is not None:
+                b = self.button(parent, "↺", reset, size=8)
+                b.config(pady=0, padx=4)
+                b.grid(row=r, column=3, padx=(2, 0))
+            if tip:
+                Tip(lb, tip)
+            return sc
+
+        # ---- 左右兩欄（拉桿都短短的，整個視窗可以小一點）
+        cols = tk.Frame(wrap, bg=C_BG)
+        cols.pack(fill="x")
+        left = tk.Frame(cols, bg=C_BG)
+        left.grid(row=0, column=0, sticky="new")
+        right = tk.Frame(cols, bg=C_BG)
+        right.grid(row=0, column=1, sticky="new", padx=(8, 0))
+        cols.columnconfigure(0, weight=1, uniform="col")
+        cols.columnconfigure(1, weight=1, uniform="col")
+
+        # 聲音：四條跳動波形＋伴奏／去人聲＋總音量、耳機伴奏、耳機混響
+        snd, _ = card(left)
+        wv = tk.Frame(snd, bg=C_CARD)
+        wv.pack(fill="x")
+        for n, (key, name, color) in enumerate((("inp", "麥克風", C_CYAN), ("mon", "耳機", C_GREEN),
+                                                ("out", "直播", C_PINK), ("bgm", "伴奏", C_YELLOW))):
+            r, c = divmod(n, 2)
+            self.label(wv, name, 8, C_SUB, anchor="w", width=5).grid(row=r, column=c * 2, sticky="w")
+            w = Wave(wv, color, w=120, h=18)
+            w.grid(row=r, column=c * 2 + 1, padx=(2, 8), pady=1)
+            setattr(self, "wave_" + key, w)
+        br = tk.Frame(snd, bg=C_CARD)
+        br.pack(fill="x", pady=(4, 2))
+        self.btn_bgm = self.button(br, "", self.toggle_bgm, size=9)
+        self.btn_bgm.config(pady=2)
         self.btn_bgm.pack(side="left")
-        self.btn_vcut = self.button(bgmrow, "", self.toggle_vocal_cut, size=9)
+        self.btn_vcut = self.button(br, "", self.toggle_vocal_cut, size=9)
+        self.btn_vcut.config(pady=2)
         self.btn_vcut.pack(side="left", padx=(4, 0))
-        self.button(bgmrow, "❓ 怎麼接", lambda: messagebox.showinfo("伴奏怎麼接", BGM_HELP), size=9).pack(side="left", padx=(6, 16))
-        # 伴奏對齊＋避讓（直播裡伴奏和人聲更貼合）
-        self.label(bgmrow, "⏱ 對齊", 9, C_TXT, True).pack(side="left")
-        ttk.Scale(bgmrow, from_=-150, to=150, variable=self.bgm_trim, orient="horizontal", length=130,
-                  command=lambda v: self.on_trim()).pack(side="left", padx=(4, 2))
-        vl = self.label(bgmrow, "", 8, C_SUB, width=7)
-        vl.pack(side="left")
-        self.bgm_trim._fmt = (vl, "{:+.0f} ms")
-        self.button(bgmrow, "↺", lambda: (self.bgm_trim.set(0), self.on_trim()), size=8).pack(side="left", padx=(0, 12))
-        self.label(bgmrow, "🎚 避讓", 9, C_TXT, True).pack(side="left")
-        self.lock_scales["duck"] = ttk.Scale(bgmrow, from_=0, to=100, variable=self.polish["duck"], orient="horizontal", length=100,
-                                             command=lambda v: self.apply_live())
-        self.lock_scales["duck"].pack(side="left", padx=(4, 2))
-        vl = self.label(bgmrow, "", 8, C_SUB, width=5)
-        vl.pack(side="left")
-        self.polish["duck"]._fmt = (vl, "{:.0f}%")
-        self._lock_box(bgmrow, "duck").pack(side="left")
-        self.label(box, "對齊：錄一段邊聽邊拉，人聲比伴奏慢＝往右、快＝往左。避讓：唱歌時伴奏自動讓開一點，人聲更貼合。",
-                   8, C_SUB, anchor="w").grid(row=6, column=1, columnspan=4, sticky="w", pady=(2, 0))
-        # 總音量：直播、錄音、耳機一起（三個永遠一樣大）
-        mr = tk.Frame(box, bg=C_CARD)
-        mr.grid(row=8, column=1, columnspan=4, sticky="w", pady=(6, 0))
-        self.label(mr, "🔊 總音量", 9, C_YELLOW, True).pack(side="left")
-        ttk.Scale(mr, from_=50, to=300, variable=self.g_master, orient="horizontal", length=160,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(6, 2))
-        vl = self.label(mr, "", 8, C_SUB, width=5)
-        vl.pack(side="left")
-        self.g_master._fmt = (vl, "{:.0f}%")
-        self.button(mr, "↺", lambda: (self.g_master.set(100), self.apply()), size=8).pack(side="left", padx=(0, 8))
-        self.label(mr, "🎧 耳機伴奏", 9, C_GREEN, True).pack(side="left", padx=(6, 0))
-        ttk.Scale(mr, from_=50, to=300, variable=self.g_monbgm, orient="horizontal", length=120,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(6, 2))
-        vl = self.label(mr, "", 8, C_SUB, width=5)
-        vl.pack(side="left")
-        self.g_monbgm._fmt = (vl, "{:.0f}%")
-        self.button(mr, "↺", lambda: (self.g_monbgm.set(100), self.apply()), size=8).pack(side="left")
-        lrw = tk.Frame(box, bg=C_CARD)               # 兩行：上面拉桿＋勾選、下面「Windows 給的模式」
-        lrw.grid(row=10, column=1, columnspan=4, sticky="w", pady=(4, 0))
-        lr = tk.Frame(lrw, bg=C_CARD)
-        lr.pack(side="top", anchor="w")
-        self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
-        self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
-        ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=140,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(4, 2))
-        self.label(lr, "最穩", 8, C_SUB).pack(side="left")
-        self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8).pack(side="left", padx=(4, 0))
-        # 勾選框放在數字前面：右邊的延遲數字長短會變，勾選框才不會跟著跑來跑去
-        tk.Checkbutton(lr, text="🎧 耳機獨佔", variable=self.mon_excl, command=self.on_mon_excl,
-                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
-                       font=(FONT, 8), bd=0).pack(side="left", padx=(10, 0))
-        tk.Checkbutton(lr, text="🎤 麥克風獨佔", variable=self.in_excl, command=self.on_in_excl,
-                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
-                       font=(FONT, 8), bd=0).pack(side="left", padx=(6, 0))
-        self.lbl_monlat = self.label(lr, "", 9, C_YELLOW, True)
-        self.lbl_monlat.pack(side="left", padx=(10, 0))
-        # Windows 實際給的：麥克風、耳機各是獨佔／快速共用／一般共用、每幾 ms，加一句「怎麼不用獨佔也變快」
-        self.lbl_devmode = self.label(lrw, "", 8, C_SUB)
-        self.lbl_devmode.pack(side="top", anchor="w", padx=(2, 0))
-        # 🎤 去人聲細調：強度、原唱位置、自動找、位置偵測
-        vr = tk.Frame(box, bg=C_CARD)
-        vr.grid(row=11, column=1, columnspan=4, sticky="w", pady=(4, 0))
-        self.label(vr, "🎤 去人聲", 9, C_YELLOW, True).pack(side="left")
-        self.label(vr, "強度", 8, C_SUB).pack(side="left", padx=(6, 0))
-        ttk.Scale(vr, from_=0, to=100, variable=self.vc_amt, orient="horizontal", length=90,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(2, 2))
-        vl = self.label(vr, "", 8, C_SUB, width=5)
-        vl.pack(side="left")
-        self.vc_amt._fmt = (vl, "{:.0f}%")
-        self.label(vr, "原唱在　左", 8, C_SUB).pack(side="left", padx=(6, 0))
-        ttk.Scale(vr, from_=-100, to=100, variable=self.vc_pan, orient="horizontal", length=110,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(2, 2))
-        self.label(vr, "右", 8, C_SUB).pack(side="left")
-        self.button(vr, "置中", lambda: (self.vc_pan.set(0), self.apply()), size=8).pack(side="left", padx=(4, 0))
-        self.button(vr, "🎯 自動找", self.auto_vocal_pos, size=8).pack(side="left", padx=(4, 0))
-        self.lbl_vpos = self.label(vr, "", 8, C_SUB)
-        self.lbl_vpos.pack(side="left", padx=(8, 0))
-        self.label(mr, "🎧 耳機混響", 9, C_GREEN, True).pack(side="left", padx=(10, 0))
-        ttk.Scale(mr, from_=0, to=100, variable=self.g_monrv, orient="horizontal", length=100,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(6, 2))
-        vl = self.label(mr, "", 8, C_SUB, width=5)
-        vl.pack(side="left")
-        self.g_monrv._fmt = (vl, "{:.0f}%")
-        self.button(mr, "↺", lambda: (self.g_monrv.set(100), self.apply()), size=8).pack(side="left")
-        self.label(box, "🔊 總音量：當下、回放、存檔一起變。🎧 耳機伴奏／耳機混響：只改你自己耳機裡聽到的（抓節拍、不被混響拖拍），直播和錄音不變。",
-                   8, C_SUB, anchor="w").grid(row=9, column=1, columnspan=4, sticky="w")
-        # 試聽：用耳機聽聽看觀眾那邊的樣子（只改耳機，直播不受影響）
-        ls = tk.Frame(box, bg=C_CARD)
-        ls.grid(row=7, column=1, columnspan=4, sticky="w", pady=(6, 0))
-        self.label(ls, "👂 試聽", 9, C_TXT, True).pack(side="left", padx=(0, 6))
+        # 試聽：用耳機聽聽看觀眾那邊的樣子（只改耳機，直播不受影響；說明滑鼠移上去才顯示）
+        ls = tk.Frame(snd, bg=C_CARD)
+        ls.pack(fill="x", pady=(0, 3))
+        lb = self.label(ls, "👂 試聽", 9, C_TXT, True)
+        lb.pack(side="left", padx=(0, 4))
+        self.listen_hint = Tip(lb, "只改你耳機聽到的，直播不受影響")
         self.listen_btns = []
         for m, txt in enumerate(("🎧 原本", "📱 直播 App 聽到的", "🔈 手機外放")):
             b = self.button(ls, txt, lambda mm=m: self.set_listen(mm), size=8)
-            b.config(pady=2, padx=6)
-            b.pack(side="left", padx=2)
+            b.config(pady=1, padx=4)
+            b.pack(side="left", padx=1)
+            Tip(b, "只改你耳機聽到的，直播不受影響")
             self.listen_btns.append(b)
-        self.listen_hint = self.label(ls, "只改你耳機聽到的，直播不受影響", 8, C_SUB)
-        self.listen_hint.pack(side="left", padx=8)
+        mixg = tk.Frame(snd, bg=C_CARD)
+        mixg.pack(fill="x")
+        srow(mixg, 0, "🔊 總音量", self.g_master, 50, 300, C_YELLOW, reset=lambda: (self.g_master.set(100), self.apply()),
+             tip="當下、回放、存檔一起變")
+        srow(mixg, 1, "🎧 耳機伴奏", self.g_monbgm, 50, 300, C_GREEN, reset=lambda: (self.g_monbgm.set(100), self.apply()),
+             tip="只改你自己耳機裡的伴奏大小（抓節拍用），直播和錄音不變")
+        srow(mixg, 2, "🎧 耳機混響", self.g_monrv, 0, 100, C_GREEN, reset=lambda: (self.g_monrv.set(100), self.apply()),
+             tip="只改你自己耳機裡的混響（不被混響拖拍），直播和錄音不變")
+        # 🎤 去人聲細調：只在「去人聲」打開時出現
+        self.vcut_row = vr = tk.Frame(snd, bg=C_DEEP, padx=6, pady=4)
+        self._vcut_shown = None
+        v1 = tk.Frame(vr, bg=C_DEEP)
+        v1.pack(fill="x")
+        self.label(v1, "🎤 強度", 8, C_YELLOW, True).pack(side="left")
+        ttk.Scale(v1, from_=0, to=100, variable=self.vc_amt, orient="horizontal", length=80,
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(4, 2))
+        vl = self.label(v1, "", 8, C_SUB, width=5)
+        vl.pack(side="left")
+        self.vc_amt._fmt = (vl, "{:.0f}%")
+        self.label(v1, "原唱 左", 8, C_SUB).pack(side="left", padx=(2, 0))
+        ttk.Scale(v1, from_=-100, to=100, variable=self.vc_pan, orient="horizontal", length=70,
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(2, 2))
+        self.label(v1, "右", 8, C_SUB).pack(side="left")
+        v2 = tk.Frame(vr, bg=C_DEEP)
+        v2.pack(fill="x", pady=(3, 0))
+        b = self.button(v2, "置中", lambda: (self.vc_pan.set(0), self.apply()), size=8)
+        b.config(pady=0)
+        b.pack(side="left")
+        b = self.button(v2, "🎯 自動找", self.auto_vocal_pos, size=8)
+        b.config(pady=0)
+        b.pack(side="left", padx=(4, 0))
+        self.lbl_vpos = self.label(vr, "", 8, C_SUB, anchor="w", justify="left", wraplength=330)
+        self.lbl_vpos.pack(fill="x", pady=(2, 0))
 
-        # ---- 效果
-        fx = tk.Frame(wrap, bg=C_CARD, padx=10, pady=8)
-        fx.pack(fill="x", pady=8)
-        hdr = tk.Frame(fx, bg=C_CARD)
-        hdr.pack(fill="x", pady=(0, 2))
-        self.label(hdr, "效果（再按一次＝關掉）", 10, C_ACCENT, True).pack(side="left")
-        self.label(hdr, "電音風格", 9, C_SUB).pack(side="left", padx=(16, 4))
-        c1 = ttk.Combobox(hdr, textvariable=self.el_style, values=list(EL_STYLES), state="disabled", width=11)
+        # 混響 A／B／C＋整體混響：和效果完全分開，切換效果不會改變，按效果也不會自己加混響
+        rvc, rvh = card(left, "🌫 混響")
+        self.fx_note = Tip(rvh.head, "")        # 混響和人聲質感怎麼共用：滑鼠移上去才顯示
+        rg = tk.Frame(rvc, bg=C_CARD)
+        rg.pack(fill="x", pady=(2, 0))
+        self.rv_widgets = []
+        for i in range(3):
+            self.label(rg, "ABC"[i], 9, C_TXT, True).grid(row=i, column=0, sticky="w", pady=1)
+            cb = ttk.Combobox(rg, textvariable=self.rv[i]["type"], values=["關"] + REVERB_NAMES, state="readonly", width=10)
+            cb.grid(row=i, column=1, padx=(4, 4))
+            cb.bind("<<ComboboxSelected>>", lambda e, k=i: self.on_reverb_type(k))
+            sc = ttk.Scale(rg, from_=0, to=100, variable=self.rv[i]["mix"], orient="horizontal", length=110,
+                           command=lambda _v: self.apply())
+            sc.grid(row=i, column=2, padx=2)
+            vl = self.label(rg, "", 8, C_SUB, width=7, anchor="w")
+            vl.grid(row=i, column=3, sticky="w")
+            self.rv[i]["mix"]._fmt = (vl, "{:.0f}%")
+            gb = self.button(rg, "⚙", lambda k=i: self.open_mixer("rv", k), size=8)
+            gb.config(pady=0, padx=4)
+            gb.grid(row=i, column=4, padx=(2, 0))
+            self.rv_widgets += [cb, sc, gb]
+        lb = self.label(rg, "整體混響", 9, C_TXT, True)
+        lb.grid(row=3, column=0, columnspan=2, sticky="w", pady=1)
+        Tip(lb, "A／B／C 三層一起放大縮小（不改三層各自的設定）")
+        sc = ttk.Scale(rg, from_=0, to=200, variable=self.g_rvall, orient="horizontal", length=110, command=lambda _v: self.apply())
+        sc.grid(row=3, column=2, padx=2)
+        vl = self.label(rg, "", 8, C_SUB, width=7, anchor="w")
+        vl.grid(row=3, column=3, sticky="w")
+        self.g_rvall._fmt = (vl, "{:.0f}%")
+        gb = self.button(rg, "↺", lambda: (self.g_rvall.set(100), self.apply()), size=8)
+        gb.config(pady=0, padx=4)
+        gb.grid(row=3, column=4, padx=(2, 0))
+        self.rv_widgets += [sc, gb]
+
+        # 人聲質感：響度、清晰度、厚度；去齒音、降噪、避讓（多半鎖住）＋去電流聲收成一行，點一下展開
+        plc, plh = card(left, "🎤 人聲質感")
+        b = self.button(plh, "⚙", lambda: self.open_mixer("polish"), size=8)
+        b.config(pady=0, padx=4)
+        b.pack(side="right")
+        self.btn_polish_reset = self.button(plh, "↺ 歸零", self.reset_polish, size=8)
+        self.btn_polish_reset.config(pady=0, padx=6)
+        self.btn_polish_reset.pack(side="right", padx=(0, 4))
+        pg = tk.Frame(plc, bg=C_CARD)
+        pg.pack(fill="x", pady=(2, 0))
+        for n, k in enumerate(("loud", "clarity", "thick")):
+            srow(pg, n, POLISH_NAMES[k], self.polish[k], 0, 100, C_SUB, bold=False, cmd=lambda _v: self.apply())
+        self.lock_open = False
+        self.btn_locks = tk.Button(plc, text="", command=self.toggle_locks, bg=C_CARD, fg=C_SUB, activebackground=C_CARD,
+                                   activeforeground=C_TXT, relief="flat", font=(FONT, 8), cursor="hand2", bd=0, anchor="w",
+                                   justify="left", wraplength=330, padx=0, pady=1)
+        self.btn_locks.pack(fill="x", pady=(2, 0))
+        self.lock_box = lk = tk.Frame(plc, bg=C_CARD)
+        tips = {"deess": "把刺耳的「斯、嘶」聲壓下去", "gate": "沒出聲時把細細沙沙的小雜音壓掉（0＝不處理；出聲時不影響、不增加延遲）",
+                "duck": "唱歌時伴奏自動讓開一點，人聲更貼合"}
+        for n, (k, var, name) in enumerate((("deess", self.deess, "去齒音"), ("gate", self.gate, "🔇 降噪"),
+                                            ("duck", self.polish["duck"], "🎚 避讓"))):
+            lb = self.label(lk, name, 8, C_YELLOW if k == "gate" else C_SUB, anchor="w")
+            lb.grid(row=n, column=0, sticky="w")
+            Tip(lb, tips[k])
+            sc = ttk.Scale(lk, from_=0, to=100, variable=var, orient="horizontal", length=120,
+                           command=(lambda v: self.apply_live()) if k == "duck" else (lambda _v: self.apply()))
+            sc.grid(row=n, column=1, padx=(6, 4))
+            vl = self.label(lk, "", 8, C_SUB, width=5, anchor="w")
+            vl.grid(row=n, column=2, sticky="w")
+            var._fmt = (vl, "{:.0f}%")
+            self.lock_scales[k] = sc
+            self._lock_box(lk, k).grid(row=n, column=3, sticky="w")
+        self.gate_scale = self.lock_scales["gate"]
+        self.btn_dehum = tk.Checkbutton(lk, text="🔌 去電流聲", variable=self.dehum, command=self.apply, bg=C_CARD, fg=C_TXT,
+                                        selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT, font=(FONT, 8))
+        self.btn_dehum.grid(row=3, column=0, columnspan=4, sticky="w")
+        self._refresh_gate_lock()
+
+        # 效果（右欄）
+        fxc, fxh = card(right, "效果")
+        self.label(fxh, "電音風格", 8, C_SUB).pack(side="left", padx=(12, 4))
+        c1 = ttk.Combobox(fxh, textvariable=self.el_style, values=list(EL_STYLES), state="disabled", width=10)
         c1.pack(side="left")
         c1.bind("<<ComboboxSelected>>", lambda e: self.on_style())
         self.cb_style = c1
-        self.style_hint = self.label(hdr, "（先按「⚡ 電音」）", 8, C_SUB)
-        self.style_hint.pack(side="left", padx=4)
-        self.now_label = self.label(fx, "", 1, C_CARD)   # 保留給測試用（不顯示內容）
-        row = tk.Frame(fx, bg=C_CARD)
-        row.pack(fill="x")
+        self.style_hint = Tip(c1, "先按「⚡ 電音」才能換風格")
+        self.now_label = self.label(fxc, "", 1, C_CARD)   # 保留給測試用（不顯示內容）
+        g = tk.Frame(fxc, bg=C_CARD)
+        g.pack(fill="x", pady=(4, 0))
         self.preset_btns = {}
         self.preset_hk = {}
+        cells = [("✋ 無效果", self.clear_fx, "0", None)] + [(txt, (lambda k=key: self.preset(k)), HOTKEYS[key], key)
+                                                          for key, txt in PRESET_NAMES.items()]
+        for n, (txt, cmd, hk, key) in enumerate(cells):
+            b = self.button(g, txt, cmd, size=9)
+            b.config(pady=2, padx=2)
+            b.grid(row=n // 4, column=n % 4, sticky="ew", padx=1, pady=1)
+            tip = Tip(b, "快捷鍵 Ctrl+Alt+" + hk)          # 快捷鍵：滑鼠移上去才顯示（不佔版面）
+            if key is None:
+                self.btn_none, self.none_hk = b, tip
+            else:
+                self.preset_btns[key] = b
+                self.preset_hk[key] = tip
+        tb = self.button(g, "🎛 細調", lambda: self.open_mixer("fx"), color="#2c4a63", size=9)
+        tb.config(pady=2, padx=2)
+        tb.grid(row=1, column=3, sticky="ew", padx=1, pady=1)
+        for c in range(4):
+            g.columnconfigure(c, weight=1, uniform="fx")
 
-        def fx_button(txt, cmd, hk):
-            cell = tk.Frame(row, bg=C_CARD)
-            cell.pack(side="left", expand=True, fill="x", padx=2)
-            lab = self.label(cell, "Ctrl+Alt+" + hk, 7, C_SUB)
-            lab.pack()
-            b = self.button(cell, txt, cmd, size=9)
-            b.config(pady=3, padx=4)
-            b.pack(fill="x")
-            return b, lab
-        self.btn_none, self.none_hk = fx_button("✋ 無效果", self.clear_fx, "0")
-        for key, txt in PRESET_NAMES.items():
-            b, lab = fx_button(txt, lambda k=key: self.preset(k), HOTKEYS[key])
-            self.preset_btns[key] = b
-            self.preset_hk[key] = lab
-        cell = tk.Frame(row, bg=C_CARD)
-        cell.pack(side="left", padx=(6, 2))
-        self.label(cell, "", 7, C_SUB).pack()
-        tb = self.button(cell, "🎛 細調", lambda: self.open_mixer("fx"), color="#2c4a63", size=9)
-        tb.config(pady=3, padx=6)
-        tb.pack(fill="x")
-
-        # 混響 A／B／C＋人聲質感：和效果完全分開，切換效果不會改變，按效果也不會自己加混響
-        fixed = tk.Frame(fx, bg=C_CARD)
-        fixed.pack(fill="x", pady=(8, 0))
-        self.rv_widgets = []
-        for i in range(3):
-            self.label(fixed, "🌫 混響 " + "ABC"[i], 9, C_TXT, True).grid(row=i, column=0, sticky="w", pady=1)
-            cb = ttk.Combobox(fixed, textvariable=self.rv[i]["type"], values=["關"] + REVERB_NAMES, state="readonly", width=11)
-            cb.grid(row=i, column=1, padx=6)
-            cb.bind("<<ComboboxSelected>>", lambda e, k=i: self.on_reverb_type(k))
-            sc = ttk.Scale(fixed, from_=0, to=100, variable=self.rv[i]["mix"], orient="horizontal", length=150,
-                           command=lambda _v: self.apply())
-            sc.grid(row=i, column=2, padx=4)
-            vl = self.label(fixed, "", 8, C_SUB, width=5)
-            vl.grid(row=i, column=3)
-            self.rv[i]["mix"]._fmt = (vl, "{:.0f}%")
-            gb = self.button(fixed, "⚙", lambda k=i: self.open_mixer("rv", k), size=8)
-            gb.grid(row=i, column=4, padx=2)
-            self.rv_widgets += [cb, sc, gb]
-        # 整體混響：A／B／C 一起按比例放大縮小（不改三層各自的設定）
-        self.label(fixed, "🌫 整體混響", 9, C_TXT, True).grid(row=3, column=0, sticky="w", pady=1)
-        self.label(fixed, "三層一起放大縮小", 8, C_SUB).grid(row=3, column=1, sticky="w", padx=6)
-        sc = ttk.Scale(fixed, from_=0, to=200, variable=self.g_rvall, orient="horizontal", length=150, command=lambda _v: self.apply())
-        sc.grid(row=3, column=2, padx=4)
-        vl = self.label(fixed, "", 8, C_SUB, width=5)
-        vl.grid(row=3, column=3)
-        self.g_rvall._fmt = (vl, "{:.0f}%")
-        gb = self.button(fixed, "↺", lambda: (self.g_rvall.set(100), self.apply()), size=8)
-        gb.grid(row=3, column=4, padx=2)
-        self.rv_widgets += [sc, gb]
-        # ---- 一鍵（混響和人聲質感中間）：小按鈕，按一下換成那種歌的混響＋人聲質感
-        oc = tk.Frame(fixed, bg=C_CARD)
-        oc.grid(row=0, column=5, rowspan=4, sticky="n", padx=(14, 6))
-        hd = tk.Frame(oc, bg=C_CARD)
-        hd.pack(fill="x")
-        self.label(hd, "⚡ 一鍵", 9, C_YELLOW, True).pack(side="left")
-        self.btn_style_undo = tk.Button(hd, text="↶ 復原", command=self.undo_style, bg=C_BTN, fg=C_TXT, activebackground=C_BTN,
+        # 一鍵：按一下換成那種歌的混響＋人聲質感（一排 5 個）
+        occ, och = card(right, "⚡ 一鍵", C_YELLOW)
+        self.btn_style_undo = tk.Button(och, text="↶ 復原", command=self.undo_style, bg=C_BTN, fg=C_TXT, activebackground=C_BTN,
                                         relief="flat", font=(FONT, 8), cursor="hand2", bd=0, padx=4, pady=0, state="disabled")
         self.btn_style_undo.pack(side="right")
-        self.btn_style_more = tk.Button(hd, text="更多 ▾", command=self.style_more_menu, bg=C_BTN, fg=C_TXT, activebackground=C_BTN,
+        self.btn_style_more = tk.Button(och, text="更多 ▾", command=self.style_more_menu, bg=C_BTN, fg=C_TXT, activebackground=C_BTN,
                                         relief="flat", font=(FONT, 8), cursor="hand2", bd=0, padx=4, pady=0)
         self.btn_style_more.pack(side="right", padx=(0, 4))
-        self.style_grid = tk.Frame(oc, bg=C_CARD)
-        self.style_grid.pack()
+        self.style_grid = tk.Frame(occ, bg=C_CARD)
+        self.style_grid.pack(fill="x", pady=(4, 0))
         self.style_btns = {}
         self._style_stack = []
         self._style_now = None
         self._build_style_grid()
-        fixed.columnconfigure(5, weight=1)
-        pol = tk.Frame(fixed, bg=C_CARD)
-        pol.grid(row=0, column=6, rowspan=4, sticky="ne", padx=(6, 0))
-        ph = tk.Frame(pol, bg=C_CARD)
-        ph.grid(row=0, column=0, columnspan=4, sticky="w")
-        self.label(ph, "🎤 人聲質感", 9, C_TXT, True).pack(side="left")
-        self.btn_polish_reset = self.button(ph, "↺ 歸零", self.reset_polish, size=8)
-        self.btn_polish_reset.config(pady=1, padx=6)
-        self.btn_polish_reset.pack(side="left", padx=(8, 0))
-        for n, (k, var) in enumerate((("loud", self.polish["loud"]), ("clarity", self.polish["clarity"]),
-                                      ("thick", self.polish["thick"]), ("deess", self.deess), ("gate", self.gate))):
-            r, c = 2 + n, 0          # 疊成一欄（讓出位置給左邊的一鍵按鈕）
-            self.label(pol, POLISH_NAMES.get(k, "去齒音" if k == "deess" else "🔇 降噪"), 8, C_YELLOW if k == "gate" else C_SUB).grid(row=r, column=c, sticky="e", padx=(0, 2))
-            ttk.Scale(pol, from_=0, to=100, variable=var, orient="horizontal", length=90,
-                      command=lambda _v: self.apply()).grid(row=r, column=c + 1)
-            vl = self.label(pol, "", 8, C_SUB, width=4)
-            vl.grid(row=r, column=c + 2)
-            var._fmt = (vl, "{:.0f}%")
-            if k in ("gate", "deess"):
-                self.lock_scales[k] = pol.grid_slaves(row=r, column=c + 1)[0]
-                if k == "gate":
-                    self.gate_scale = self.lock_scales[k]
-                self._lock_box(pol, k).grid(row=r, column=c + 3, sticky="w")
-        self._refresh_gate_lock()
-        pb = tk.Frame(pol, bg=C_CARD)
-        pb.grid(row=1, column=0, columnspan=3, sticky="w")
-        self.btn_dehum = tk.Checkbutton(pb, text="🔌 去電流聲", variable=self.dehum, command=self.apply, bg=C_CARD, fg=C_TXT,
-                                        selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT, font=(FONT, 8))
-        self.btn_dehum.pack(side="left", padx=(0, 4))
-        self.button(pb, "⚙", lambda: self.open_mixer("polish"), size=8).pack(side="left", padx=(4, 0))
-        self.fx_note = self.label(fx, "", 8, C_SUB, anchor="w")
-        self.fx_note.pack(fill="x", pady=(4, 0))
-        self.label(fx, "🔇 降噪：沒出聲時把細細沙沙的小雜音壓掉（0＝不處理，越右壓越多；出聲時不影響、不增加延遲）。所有效果共用。",
-                   8, C_SUB, anchor="w").pack(fill="x")
         self._refresh_dry_ui()
 
-        # ---- 錄音
-        rc = tk.Frame(wrap, bg=C_CARD, padx=10, pady=8)
-        rc.pack(fill="x")
-        self.label(rc, "錄音（每錄一段先暫存在清單，想存再存）", 10, C_ACCENT, True).pack(anchor="w", pady=(0, 4))
+        # 錄音（右欄）
+        rc, rch = card(right, "錄音")
+        Tip(rch.head, "每錄一段先暫存在清單，想存再存；雙擊清單裡的某一段也可以直接聽；進度條可以拉到想聽的地方")
         row = tk.Frame(rc, bg=C_CARD)
-        row.pack(fill="x")
+        row.pack(fill="x", pady=(4, 0))
         self.btn_rec = self.button(row, "● 錄音", self.toggle_rec, size=9)
-        self.btn_rec.pack(side="left", expand=True, fill="x", padx=2)
-        self.btn_play_wet = self.button(row, "▶ 聽選的那段", lambda: self.play("wet"), size=9)
-        self.btn_play_wet.pack(side="left", expand=True, fill="x", padx=2)
-        self.button(row, "💾 存檔", self.save_rec, size=9).pack(side="left", expand=True, fill="x", padx=2)
-        self.button(row, "🗑 刪除", self.delete_take, size=9).pack(side="left", expand=True, fill="x", padx=2)
+        self.btn_play_wet = self.button(row, "▶ 聽", lambda: self.play("wet"), size=9)
+        for n, b in enumerate((self.btn_rec, self.btn_play_wet, self.button(row, "💾 存檔", self.save_rec, size=9),
+                               self.button(row, "🗑 刪除", self.delete_take, size=9))):
+            b.config(pady=2, padx=2)
+            b.grid(row=0, column=n, sticky="ew", padx=1)
+            row.columnconfigure(n, weight=1, uniform="rec")
         self.takes = []          # 暫存的錄音：每段 {name, wet, dry, voice, bgm, secs, trim}
         self._take_no = 0
         self.take_list = tk.Listbox(rc, height=3, bg=C_DEEP, fg=C_TXT, selectbackground=C_ACCENT,
@@ -837,17 +871,65 @@ class App:
         self.seek.pack(side="left", fill="x", expand=True)
         self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "_seeking", True))
         self.seek.bind("<ButtonRelease-1>", lambda e: self._seek_done())
-        self.seek_lbl = self.label(sk, "0:00 / 0:00", 8, C_SUB, width=12)
+        self.seek_lbl = self.label(sk, "0:00 / 0:00", 8, C_SUB, width=11)
         self.seek_lbl.pack(side="left", padx=(6, 0))
         self._seeking = False
-        self.rec_label = self.label(rc, "還沒錄音（雙擊清單裡的某一段也可以直接聽；下面的進度條可以拉到想聽的地方）", 8, C_SUB, anchor="w")
-        self.rec_label.pack(fill="x", pady=(4, 0))
+        self.rec_label = self.label(rc, "還沒錄音", 8, C_SUB, anchor="w", justify="left", wraplength=330)
+        self.rec_label.pack(fill="x", pady=(2, 0))
+
+        # ---- 裝置與聲道音量（接好就不用動；預設收起來，沒選好裝置時自動打開）
+        self.dev_open = False
+        self.btn_dev = tk.Button(wrap, text="", command=self.toggle_dev, bg=C_CARD, fg=C_TXT, activebackground=C_CARD,
+                                 activeforeground=C_TXT, relief="flat", font=(FONT, 9, "bold"), cursor="hand2", bd=0, anchor="w",
+                                 padx=8, pady=4)
+        self.btn_dev.pack(fill="x")
+        self.dev_box = box = tk.Frame(wrap, bg=C_CARD, padx=8, pady=6)
+        self.cb_in = self._row(box, 0, "🎙 麥克風", self.dev_in, self.g_in, 200)
+        self.cb_mon = self._row(box, 1, "🎧 耳機", self.dev_mon, self.g_mon, 100)   # 耳機只能調小：聽到的＝錄到的
+        self.cb_out = self._row(box, 2, "📡 直播", self.dev_out, self.g_out, 150)
+        self.cb_bgm = self._row(box, 3, "🎵 伴奏", self.dev_bgm, self.g_bgm, 150)
+        tr = tk.Frame(box, bg=C_CARD)
+        tr.grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        lb = self.label(tr, "⏱ 伴奏對齊", 9, C_TXT, True)
+        lb.pack(side="left")
+        Tip(lb, "現在會自動對齊。要手動時：錄一段邊聽邊拉，人聲比伴奏慢＝往右、快＝往左")
+        ttk.Scale(tr, from_=-150, to=150, variable=self.bgm_trim, orient="horizontal", length=120,
+                  command=lambda v: self.on_trim()).pack(side="left", padx=(6, 2))
+        vl = self.label(tr, "", 8, C_SUB, width=7)
+        vl.pack(side="left")
+        self.bgm_trim._fmt = (vl, "{:+.0f} ms")
+        b = self.button(tr, "↺", lambda: (self.bgm_trim.set(0), self.on_trim()), size=8)
+        b.config(pady=0, padx=4)
+        b.pack(side="left")
+        # 耳機延遲＋獨佔：只在麥克風、耳機不同聲卡時有用（同一張卡是一條線在跑，用不到就不顯示）
+        self.lat_row = lr = tk.Frame(box, bg=C_CARD)
+        lr.grid(row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
+        self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
+        ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=110,
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(4, 2))
+        self.label(lr, "最穩", 8, C_SUB).pack(side="left")
+        b = self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8)
+        b.config(pady=0, padx=4)
+        b.pack(side="left", padx=(4, 0))
+        tk.Checkbutton(lr, text="🎧 耳機獨佔", variable=self.mon_excl, command=self.on_mon_excl,
+                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
+                       font=(FONT, 8), bd=0).pack(side="left", padx=(10, 0))
+        tk.Checkbutton(lr, text="🎤 麥克風獨佔", variable=self.in_excl, command=self.on_in_excl,
+                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
+                       font=(FONT, 8), bd=0).pack(side="left", padx=(6, 0))
+        self._lat_shown = None
+        self.lbl_monlat = self.label(box, "", 9, C_YELLOW, True, anchor="w")
+        self.lbl_monlat.grid(row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        # Windows 實際給的：麥克風、耳機各是獨佔／快速共用／一般共用、每幾 ms，加一句「怎麼不用獨佔也變快」
+        self.lbl_devmode = self.label(box, "", 8, C_SUB, anchor="w", justify="left", wraplength=720)
+        self.lbl_devmode.grid(row=7, column=0, columnspan=4, sticky="w")
 
         # ---- 進階（預設收起來）
         self.adv_open = False
         self.btn_adv = self.button(wrap, "⚙ 進階設定 ▸", self.toggle_adv, color=C_BG, fg=C_SUB, size=9)
-        self.btn_adv.config(highlightthickness=0)
-        self.btn_adv.pack(anchor="w", pady=(8, 0))
+        self.btn_adv.config(highlightthickness=0, pady=2)
+        self.btn_adv.pack(anchor="w", pady=(4, 0))
         self.adv = tk.Frame(wrap, bg=C_CARD, padx=10, pady=8)
         tk.Checkbutton(self.adv, text="超低延遲（有爆音就取消勾選）", variable=self.ultra, bg=C_CARD, fg=C_TXT,
                        selectcolor=C_DEEP, activebackground=C_CARD, font=(FONT, 9)).grid(row=0, column=0, columnspan=3, sticky="w")
@@ -855,31 +937,98 @@ class App:
                        variable=self.personal, command=self.on_personal, bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP,
                        activebackground=C_CARD, font=(FONT, 9)).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self._slider(self.adv, 2, "視窗透明度（微透明）", self.alpha, 70, 100, "{:.0f}%")
-        self.button(self.adv, "重新尋找裝置", lambda: self.refresh_devices(True), size=9).grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ab = tk.Frame(self.adv, bg=C_CARD)
+        ab.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.button(ab, "重新尋找裝置", lambda: self.refresh_devices(True), size=9).pack(side="left")
+        self.button(ab, "❓ 伴奏怎麼接", lambda: messagebox.showinfo("伴奏怎麼接", BGM_HELP), size=9).pack(side="left", padx=(6, 0))
+        self.st_funcs = self.label(self.adv, "", 8, C_SUB, anchor="w")
+        self.st_funcs.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.status = self.label(self.adv, "", 8, C_SUB, justify="left", anchor="w")
-        self.status.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        self.hint = self.label(wrap, "其他快捷鍵 Ctrl+Alt+：6 變聲　B 伴奏　R 錄音　F1～F8 我的設定", 8, C_SUB, anchor="w")
-        self.hint.pack(fill="x", pady=(6, 0))
+        self.status.grid(row=6, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.hint = self.label(self.adv, "快捷鍵 Ctrl+Alt+：0～5、7 效果　6 變聲　B 伴奏　R 錄音　F1～F8 我的設定（有存才有）",
+                               8, C_SUB, anchor="w")
+        self.hint.grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self._refresh_dev_ui()
         # ---- 第二頁：混音台
         self.mixer = mixer.MixerPage(self.nb, self)
         self.nb.add(self.mixer, text="🎛 細調")
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab)
         self.refresh_scene_bar()
 
-    def _row(self, box, r, name, dev_var, gain_var, gmax, color, key):
-        self.label(box, name, 9, C_TXT, True, width=8, anchor="w").grid(row=r, column=0, sticky="w", pady=2)
-        cb = ttk.Combobox(box, textvariable=dev_var, state="readonly", width=32)
-        cb.grid(row=r, column=1, sticky="we", padx=6)
+    def _row(self, box, r, name, dev_var, gain_var, gmax):
+        self.label(box, name, 9, C_TXT, True, width=7, anchor="w").grid(row=r, column=0, sticky="w", pady=1)
+        cb = ttk.Combobox(box, textvariable=dev_var, state="readonly", width=34)
+        cb.grid(row=r, column=1, sticky="we", padx=4)
         cb.bind("<<ComboboxSelected>>", lambda e: self.on_device_change())
-        ttk.Scale(box, from_=0, to=gmax, variable=gain_var, orient="horizontal", length=110,
+        ttk.Scale(box, from_=0, to=gmax, variable=gain_var, orient="horizontal", length=100,
                   command=lambda v: self.apply_live()).grid(row=r, column=2, padx=4)
         val = self.label(box, "", 8, C_SUB, width=5)
         val.grid(row=r, column=3)
         gain_var._fmt = (val, "{:.0f}%")
-        wv = Wave(box, color)
-        wv.grid(row=r, column=4, padx=(6, 0))
-        setattr(self, "wave_" + key, wv)
         return cb
+
+    # ---- 收起來／展開的區塊
+    @staticmethod
+    def _hw(name):
+        s = name or ""
+        a, b = s.rfind("("), s.rfind(")")
+        return s[a + 1:b].strip() if a != -1 and b > a else ""
+
+    def _same_card(self):
+        """麥克風和耳機是不是同一張聲卡：同一張卡時調音台用一條線在跑，耳機延遲拉桿和獨佔都用不到。"""
+        e = getattr(self, "eng", None)
+        if e is not None and getattr(e, "running", False) and hasattr(e, "separate"):
+            return not bool(e.separate)
+        a, b = self._hw(self.dev_in.get()), self._hw(self.dev_mon.get())
+        return bool(a) and a == b
+
+    def _refresh_dev_ui(self, auto=False):
+        if not hasattr(self, "btn_dev"):
+            return
+        if auto and not self.dev_open and (not self.dev_in.get() or not self.dev_mon.get()):
+            self.dev_open = True                       # 還沒選好麥克風／耳機：自動打開讓她選
+        self.btn_dev.config(text=("▾ " if self.dev_open else "▸ ") + "裝置與聲道音量（接好就不用動）")
+        if self.dev_open and not self.dev_box.winfo_manager():
+            self.dev_box.pack(fill="x", after=self.btn_dev)
+        elif not self.dev_open and self.dev_box.winfo_manager():
+            self.dev_box.pack_forget()
+        show_lat = not self._same_card()
+        if show_lat != self._lat_shown:
+            self._lat_shown = show_lat
+            if show_lat:
+                self.lat_row.grid()
+            else:
+                self.lat_row.grid_remove()
+            if getattr(self, "mini", None) is not None and self.mini.shown:
+                self.mini.set_scale(float(self.mini_scale.get()))      # 縮小版重排（耳延那條跟著出現／消失）
+
+    def toggle_dev(self):
+        self.dev_open = not self.dev_open
+        self._refresh_dev_ui()
+
+    def toggle_locks(self):
+        self.lock_open = not self.lock_open
+        if self.lock_open:
+            self.lock_box.pack(fill="x", pady=(2, 0))
+        else:
+            self.lock_box.pack_forget()
+        self._refresh_lock_summary()
+
+    def _refresh_lock_summary(self):
+        """人聲質感下面那一行：去齒音、降噪、避讓（🔒＝鎖住）、去電流聲；點一下展開拉桿。"""
+        if not hasattr(self, "btn_locks"):
+            return
+
+        def one(name, var, k):
+            try:
+                v = float(var.get())
+            except Exception:
+                v = 0.0
+            return "%s %.0f%%%s" % (name, v, "🔒" if self.lock_on[k].get() else "")
+        t = "%s %s　%s　%s　%s" % ("▾" if self.lock_open else "▸", one("去齒音", self.deess, "deess"), one("降噪", self.gate, "gate"),
+                                  one("避讓", self.polish["duck"], "duck"), "去電流聲 開" if self.dehum.get() else "去電流聲 關")
+        if self.btn_locks.cget("text") != t:
+            self.btn_locks.config(text=t)
 
     def _slider(self, parent, r, text, var, lo, hi, fmt):
         self.label(parent, text, 9).grid(row=r, column=0, sticky="w", pady=2)
@@ -892,7 +1041,7 @@ class App:
     def toggle_adv(self):
         self.adv_open = not self.adv_open
         if self.adv_open:
-            self.adv.pack(fill="x", pady=(4, 0), before=self.hint)
+            self.adv.pack(fill="x", pady=(4, 0))
             self.btn_adv.config(text="⚙ 進階設定 ▾")
         else:
             self.adv.pack_forget()
@@ -933,11 +1082,13 @@ class App:
              next((n for n, i in self.out_map.items() if i == do), names_out[0] if names_out else ""))
         pick(self.dev_out, names_out, ["cable input", "cable", "vb-audio"], NONE)
         pick(self.dev_bgm, bg, ["digital output", "realtek digital"], NONE)
+        self._refresh_dev_ui(auto=True)
 
     def on_device_change(self):
         self.schedule_save()
         if self.eng.running:
             self.restart_engine()
+        self._refresh_dev_ui()
 
     def toggle(self):
         if self.eng.running:
@@ -946,6 +1097,7 @@ class App:
             self.eng.stop()
             self.btn_start.config(text="▶ 開始")
             self.msg.config(text="已停止。")
+            self._refresh_dev_ui()
             return
         self.start_engine(self.ultra.get())
 
@@ -987,6 +1139,7 @@ class App:
         import time
         self._started_at = time.time()
         self.msg.config(text="運作中。對著麥克風出聲，看「麥克風」那一行有沒有跳動。")
+        self._refresh_dev_ui()
 
     # ------------------------------------------------------------ 參數
     # ---- 人聲質感兩組（無效果／效果共用）
@@ -1116,6 +1269,7 @@ class App:
                 self.refresh_buttons()
             if hasattr(self, "mixer"):
                 self.mixer.refresh()
+        self._refresh_lock_summary()
         self.schedule_save()
 
     def apply_live(self):
@@ -1351,27 +1505,24 @@ class App:
         for w in grid.winfo_children():
             w.destroy()
         self.style_btns = {}
-        self.style_blanks = []
+        self.style_blanks = []          # 以前的「＋」空白格：改到「更多 ▾ → 把目前的設定存成自己的一鍵」（不佔版面）
         vis = self.style_visible()
         custom = self.custom_styles()
-        wch = max(4, min(7, int(1.6 * max([len(k) for k in vis] or [2])) + 1))   # 中文字比較寬：照最長的名字放寬，字不會被切掉
-        for n in range(ONE_CLICK_SLOTS):
+        for n, name in enumerate(vis):
             row, col = divmod(n, ONE_CLICK_COLS)
-            if n < len(vis):
-                name = vis[n]
-                on = name == getattr(self, "_style_now", None)
-                b = tk.Button(grid, text=name, command=lambda k=name: self.apply_style(k), bg=C_ACCENT if on else C_BTN,
-                              fg=C_YELLOW if name in custom else C_TXT,
-                              activebackground=C_ACCENT, relief="flat", font=(FONT, 8, "bold"), cursor="hand2", bd=0,
-                              width=wch, padx=2, pady=1)
-                b.bind("<Button-3>", lambda e, k=name: self.style_swap_menu(k, e))
-                self.style_btns[name] = b
-            else:   # 空白格：按一下＝把目前調好的混響＋人聲質感存成自己的一鍵
-                b = tk.Button(grid, text="＋", command=self.custom_style_dialog, bg=C_DEEP, fg=C_SUB,
-                              activebackground=C_BTN, relief="flat", font=(FONT, 8), cursor="hand2", bd=0,
-                              width=wch, padx=2, pady=1)
-                self.style_blanks.append(b)
-            b.grid(row=row, column=col, padx=1, pady=1)
+            on = name == getattr(self, "_style_now", None)
+            b = tk.Button(grid, text=name, command=lambda k=name: self.apply_style(k), bg=C_ACCENT if on else C_BTN,
+                          fg=C_YELLOW if name in custom else C_TXT, activebackground=C_ACCENT, relief="flat",
+                          font=(FONT, 8, "bold"), cursor="hand2", bd=0, padx=1, pady=2)
+            b.bind("<Button-3>", lambda e, k=name: self.style_swap_menu(k, e))
+            b.grid(row=row, column=col, sticky="ew", padx=1, pady=1)
+            self.style_btns[name] = b
+        for c in range(ONE_CLICK_COLS):
+            grid.columnconfigure(c, weight=1, uniform="oc")
+        if not vis:
+            tk.Button(grid, text="＋ 把目前的設定存成自己的一鍵", command=self.custom_style_dialog, bg=C_DEEP, fg=C_SUB,
+                      activebackground=C_BTN, relief="flat", font=(FONT, 8), cursor="hand2", bd=0, pady=2).grid(
+                row=0, column=0, columnspan=ONE_CLICK_COLS, sticky="ew")
 
     # ---- 自己的一鍵（空白格）
     def _current_style_data(self):
@@ -1456,7 +1607,7 @@ class App:
     def clear_style_slot(self, name):
         """內建的按鈕：從一鍵區拿下來（還是在「更多」裡），那格變空白。"""
         self.set_style_visible([k for k in self.style_visible() if k != name])
-        self.msg.config(text="「%s」已拿下來（在「更多」裡），那一格變成空白，可以存自己的。" % name, fg=C_SUB)
+        self.msg.config(text="「%s」已拿下來（在「更多 ▾」裡，想放回來或存自己的也在那裡）。" % name, fg=C_SUB)
 
     def custom_style_dialog(self, rename=None):
         title = "幫一鍵改名" if rename else "存成自己的一鍵"
@@ -1510,7 +1661,9 @@ class App:
         m.add_command(label="＋ 把目前的設定存成自己的一鍵…", command=self.custom_style_dialog)
         m.add_command(label="⚙ 選擇要顯示的按鈕（最多 %d 個）…" % ONE_CLICK_SLOTS, command=self.style_choose_dialog)
         m.add_command(label="↺ 恢復預設的按鈕", command=lambda: self.set_style_visible(ONE_CLICK_DEFAULT))
-        m.add_command(label="💡 小技巧：在按鈕上按右鍵＝換成別的／清空；空白格「＋」＝存自己的", state="disabled")
+        m.add_separator()
+        m.add_command(label="💾 存成「我的設定」（整組效果＋細調＋混響，F1～F8 一鍵切換）…", command=self.save_scene)
+        m.add_command(label="💡 小技巧：在一鍵按鈕上按右鍵＝換成別的／清空", state="disabled")
         b = self.btn_style_more
         m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
 
@@ -1788,8 +1941,18 @@ class App:
         bar = self.scene_bar
         for w in bar.winfo_children():
             w.destroy()
-        tk.Label(bar, text="💾 我的設定", bg=bar["bg"], fg=C_ACCENT, font=(FONT, 9, "bold")).pack(side="left", padx=(0, 8))
         self.scene_btns = {}
+        info = getattr(self, "_update_info", None)
+        if hasattr(self, "btn_update"):
+            uc = C_YELLOW if info else C_BTN
+            self.btn_update.config(text=("⬆ 有新版！按這裡更新" if info else "⬆ 檢查更新"), bg=uc, activebackground=uc,
+                                   fg="#1b1b1b" if info else C_TXT)
+        if not self.scenes:                # 沒存過「我的設定」：整條不出現（要存在一鍵「更多 ▾」裡）
+            bar.pack_forget()
+            return
+        if not bar.winfo_manager():
+            bar.pack(fill="x", before=self.nb)
+        tk.Label(bar, text="💾 我的設定", bg=bar["bg"], fg=C_ACCENT, font=(FONT, 9, "bold")).pack(side="left", padx=(0, 8))
         for n, name in enumerate(self.scenes):
             on = name == self.current_scene
             c = C_ACCENT if on else C_BTN
@@ -1801,16 +1964,7 @@ class App:
             self.scene_btns[name] = b
         tk.Button(bar, text="＋ 存目前設定", command=self.save_scene, bg="#2c4a63", fg=C_TXT, activebackground="#2c4a63",
                   relief="flat", font=(FONT, 9, "bold"), cursor="hand2", bd=0, padx=8, pady=2).pack(side="left", padx=(8, 4))
-        info = getattr(self, "_update_info", None)
-        ut = ("⬆ 有新版！按這裡更新" if info else "⬆ 檢查更新")
-        uc = C_YELLOW if info else C_BTN
-        self.btn_update = tk.Button(bar, text=ut, command=self.check_update, bg=uc, fg="#1b1b1b" if info else C_TXT,
-                                    activebackground=uc, relief="flat", font=(FONT, 9, "bold"), cursor="hand2", bd=0, padx=8, pady=2)
-        self.btn_update.pack(side="right", padx=4)
-        if self.scenes:
-            tk.Label(bar, text="按一下＝切換，右鍵＝覆蓋／改名／刪除", bg=bar["bg"], fg=C_SUB, font=(FONT, 8)).pack(side="left")
-        else:
-            tk.Label(bar, text="把現在的效果＋細調＋混響存起來取名字，之後一鍵切換", bg=bar["bg"], fg=C_SUB, font=(FONT, 8)).pack(side="left")
+        tk.Label(bar, text="按一下＝切換，右鍵＝覆蓋／改名／刪除", bg=bar["bg"], fg=C_SUB, font=(FONT, 8)).pack(side="left")
 
     def on_personal(self):
         if self.personal.get():
@@ -1845,6 +1999,7 @@ class App:
         if not dt or not getattr(e, "running", False):
             return ""
         parts, hint = [], ""
+        same = (not bool(e.separate)) if hasattr(e, "separate") else self._same_card()    # 同一張卡：沒有獨佔可以勾
         for key, icon, excl in (("in", "🎤", bool(getattr(e, "in_exclusive", False))),
                                 ("mon", "🎧", bool(getattr(e, "mon_exclusive", False)))):
             per, mn, rate = dt.get(key, (0, 0, 0))
@@ -1854,17 +2009,19 @@ class App:
             t = "%s %s %s ms" % (icon, kind, self._ms(per))
             if rate and abs(rate - 48000) > 1:
                 t += "・%d Hz" % round(rate)
-            if key == "in" and not excl and per >= 9.5:
+            if key == "in" and not excl and per >= 9.5 and not same:
                 t += "（勾🎤麥克風獨佔可再快）"
             parts.append(t)
             if key == "mon" and not excl:
+                who = "這張卡（耳機和麥克風）" if same else "耳機"
                 if per < 9.5:
-                    hint = "→ 耳機不用獨佔也很快"
+                    hint = "→ 不用獨佔也很快" if same else "→ 耳機不用獨佔也很快"
                 elif 0 < mn < 9.5:
-                    hint = ("→ 把耳機的格式改成 48000 Hz，不用獨佔也能變快" if rate and abs(rate - 48000) > 1
+                    hint = ("→ 把%s的格式改成 48000 Hz，不用獨佔也能變快" % who if rate and abs(rate - 48000) > 1
                             else "→ 這張卡最快可到 %s ms，這次沒拿到，重開調音台再看看" % self._ms(mn))
                 elif mn >= 9.5:
-                    hint = "→ 這個驅動共用最快就是 %s ms；要不獨佔又快，得換 Windows 內建驅動" % self._ms(mn)
+                    hint = ("→ 這個驅動共用最快就是 %s ms；要更快得換 Windows 內建驅動" % self._ms(mn) if same
+                            else "→ 這個驅動共用最快就是 %s ms；要不獨佔又快，得換 Windows 內建驅動" % self._ms(mn))
         if not parts:
             return ""
         return "Windows 給的：" + "｜".join(parts) + ("　" + hint if hint else "")
@@ -1927,6 +2084,19 @@ class App:
         v = bool(self.vocal_cut.get())
         c = C_YELLOW if v else C_BTN
         self.btn_vcut.config(text="🎤 去人聲：開" if v else "🎤 去人聲", bg=c, activebackground=c, fg=C_DARKTXT if v else C_TXT)
+        if hasattr(self, "vcut_row") and v != self._vcut_shown:      # 去人聲的細調：只在打開時出現
+            self._vcut_shown = v
+            if v:
+                self.vcut_row.pack(fill="x", pady=(4, 0))
+            else:
+                self.vcut_row.pack_forget()
+        pb = self.active_preset in ("electro", "sing")              # 唱的音 → 送出去的音：電音、自然修音才有用
+        if hasattr(self, "pitch_box") and pb != self._pitch_shown:
+            self._pitch_shown = pb
+            if pb:
+                self.pitch_box.pack(side="left", fill="y")
+            else:
+                self.pitch_box.pack_forget()
         if hasattr(self, "listen_btns"):
             for m, lb in enumerate(self.listen_btns):
                 sel = int(self.listen.get()) == m
@@ -1956,7 +2126,7 @@ class App:
         for k, btn in self.preset_btns.items():
             c = C_ACCENT if self.active_preset == k else C_BTN
             btn.config(bg=c, activebackground=c, fg="white" if self.active_preset == k else C_TXT)
-        self.btn_play_wet.config(text="■ 停止" if self.eng.playing else "▶ 聽選的那段")
+        self.btn_play_wet.config(text="■ 停止" if self.eng.playing else "▶ 聽")
 
     # ------------------------------------------------------------ 錄音
     def toggle_rec(self):

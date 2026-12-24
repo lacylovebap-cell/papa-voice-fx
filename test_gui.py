@@ -7,6 +7,12 @@ import tkinter as tk
 from tkinter import messagebox
 import app
 
+
+class _FakeDT:      # 假的引擎：只給「Windows 給的模式」那幾個數字
+    def __init__(self, dt, mon_ex=False, in_ex=False):
+        self.dev_timing, self.mon_exclusive, self.in_exclusive, self.running = dt, mon_ex, in_ex, True
+
+
 fails = 0
 
 
@@ -137,8 +143,9 @@ check("混響 B 選教堂：殘響長度等於教堂預設、深度自動給 30%
       and abs(float(a.rv[1]["mix"].get()) - 30) < 1e-6 and fx.params["rv2_type"] == app.REVERB_NAMES.index("教堂") + 1)
 a.rv[1]["width"].set(40); a.rv[1]["lowcut"].set(250); a.apply()
 check("混響細調：立體寬度、低頻清除有送出", abs(fx.params["rv2_width"] - 0.4) < 1e-6 and fx.params["rv2_lowcut"] == 250)
-# 效果按鈕上方顯示快捷鍵
-check("效果按鈕上方顯示快捷鍵（機器人 Ctrl+Alt+7）", a.preset_hk["robot"].cget("text") == "Ctrl+Alt+7" and a.none_hk.cget("text") == "Ctrl+Alt+0")
+# 效果按鈕的快捷鍵：滑鼠移上去才顯示（不佔版面）
+check("滑鼠移到效果按鈕上會顯示快捷鍵（機器人 Ctrl+Alt+7）", "Ctrl+Alt+7" in a.preset_hk["robot"].cget("text") and "Ctrl+Alt+0" in a.none_hk.cget("text"))
+check("沒存過「我的設定」：最上面那一條不出現（版面比較小）", not a.scene_bar.winfo_manager())
 # 每個效果都能細調，而且會記住
 a.preset("electro")
 a.fxv["retune"].set(35); a.on_tweak("retune")
@@ -185,6 +192,7 @@ a.rv[2]["type"].set("房間"); a.on_reverb_type(2); a.rv[2]["mix"].set(22); a.ap
 simpledialog.askstring = lambda *x, **k: "怕怕專屬一"
 a.save_scene()
 check("存成「怕怕專屬一」：上面出現按鈕", "怕怕專屬一" in a.scenes and "怕怕專屬一" in a.scene_btns)
+check("存了「我的設定」：最上面那一條才出現", a.scene_bar.winfo_manager() == "pack")
 a.clear_fx(); a.rv[2]["mix"].set(0); a.rv[2]["type"].set("關"); a.reset_tweaks("electro"); a.apply()
 a.preset("talk")
 a.save_scene("怕怕說唱")
@@ -256,10 +264,10 @@ dlg = a.style_choose_dialog(); root.update()
 check("可以打開「選擇要顯示的按鈕」", dlg.winfo_exists()); dlg.destroy()
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 check("恢復預設的按鈕", list(a.style_btns) == app.ONE_CLICK_DEFAULT)
-# 一鍵區：一排 4 個、最多 4 排；沒放的格子是「＋」
+# 一鍵區：一排 5 個、兩排；不放空白格（存自己的在「更多 ▾」）
 cols = {int(b.grid_info()["column"]) for b in a.style_btns.values()}
-rows = {int(b.grid_info()["row"]) for b in list(a.style_btns.values()) + a.style_blanks}
-check("一鍵一排 4 個、4 排（10 個按鈕＋6 個空白格）", cols == {0, 1, 2, 3} and rows == {0, 1, 2, 3} and len(a.style_blanks) == 6,
+rows = {int(b.grid_info()["row"]) for b in a.style_btns.values()}
+check("一鍵一排 5 個、兩排（10 個按鈕，沒有空白格）", cols == {0, 1, 2, 3, 4} and rows == {0, 1} and len(a.style_blanks) == 0,
       "cols=%s rows=%s 空白=%d" % (sorted(cols), sorted(rows), len(a.style_blanks)))
 a.apply_style("御姐說唱")
 check("御姐說唱：混響拉回 5%（房間）", abs(fx.params["rv1_mix"] - 0.05) < 1e-6 and fx.params["rv1_type"] == app.REVERB_NAMES.index("房間") + 1)
@@ -268,7 +276,8 @@ a.rv[0]["type"].set("人聲板"); a.rv[0]["mix"].set(33); a.rv[0]["size"].set(61
 a.polish["loud"].set(42); a.deess.set(37); a.apply()
 check("名字太長不行", a.save_custom_style("怕怕專屬一號") is not None)
 check("名字不能跟內建的一樣", a.save_custom_style("流行") is not None)
-check("存成自己的一鍵", a.save_custom_style("怕怕一") is None and "怕怕一" in a.style_btns and len(a.style_blanks) == 5)
+check("存成自己的一鍵（排到第三排）", a.save_custom_style("怕怕一") is None and "怕怕一" in a.style_btns and len(a.style_btns) == 11
+      and int(a.style_btns["怕怕一"].grid_info()["row"]) == 2)
 check("自己的一鍵會記住（存在設定裡）", "怕怕一" in json.loads(a.oc_custom_var.get()) and "怕怕一" in json.loads(a.oc_visible_var.get()))
 a.apply_style("CD")
 check("按別的一鍵會換掉", a.rv[0]["type"].get() == "CD 絲滑板式")
@@ -281,20 +290,50 @@ a.polish["loud"].set(55); a.apply(); a.overwrite_custom_style("說唱一")
 a.polish["loud"].set(10); a.apply(); a.apply_style("說唱一")
 check("用目前的設定覆蓋", fx.params["loud"] == 0.55)
 a.clear_style_slot("搖滾"); root.update()
-check("內建的按鈕可以清空那格（還在更多裡）", "搖滾" not in a.style_btns and len(a.style_blanks) == 6 and "搖滾" in a.all_styles())
+check("內建的按鈕可以拿下來（還在更多裡）", "搖滾" not in a.style_btns and len(a.style_btns) == 10 and "搖滾" in a.all_styles())
 a.delete_custom_style("說唱一"); root.update()
-check("刪掉自己的一鍵：那格變回空白", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_blanks) == 7)
+check("刪掉自己的一鍵：按鈕不見", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_btns) == 9)
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
+# 精簡版面：寬度、收起來的區塊、只在需要時出現的東西
+a.wrap.update_idletasks()
+check("精簡版：整個畫面寬度 ≤ 800（拉桿短、左右兩欄）", a.wrap.winfo_reqwidth() <= 800, "%d px" % a.wrap.winfo_reqwidth())
+_o = a.dev_open
+a.toggle_dev(); root.update()
+check("裝置與聲道音量：點一下展開／收起", a.dev_open != _o and bool(a.dev_box.winfo_manager()) == a.dev_open)
+a.toggle_dev(); root.update()
+check("人聲質感下面一行顯示去齒音、降噪、避讓、去電流聲", all(w in a.btn_locks.cget("text") for w in ("去齒音", "降噪", "避讓", "去電流聲")),
+      a.btn_locks.cget("text"))
+a.toggle_locks(); root.update()
+check("點一下展開去齒音、降噪、避讓的拉桿（可以上鎖）", a.lock_box.winfo_manager() == "pack" and "▾" in a.btn_locks.cget("text"))
+a.toggle_locks(); root.update()
+check("收起來", not a.lock_box.winfo_manager())
+a.vocal_cut.set(1); a.apply(); root.update()
+check("去人聲打開：細調那排才出現", a.vcut_row.winfo_manager() == "pack")
+a.vocal_cut.set(0); a.apply(); root.update()
+check("去人聲關掉：細調那排收起來", not a.vcut_row.winfo_manager())
+a.preset("electro"); root.update()
+check("電音：上面出現「唱 → 送」", a.pitch_box.winfo_manager() == "pack")
+a.clear_fx(); root.update()
+check("無效果：「唱 → 送」收起來", not a.pitch_box.winfo_manager())
+check("試聽留在主畫面（原本／直播 App 聽到的／手機外放）", len(a.listen_btns) == 3 and all(b.winfo_manager() for b in a.listen_btns))
+_di, _dm = a.dev_in.get(), a.dev_mon.get()
+a.dev_in.set("Line in at rear panel (Blue) (Realtek High Definition Audio)"); a.dev_mon.set("喇叭 (Realtek High Definition Audio)")
+a._refresh_dev_ui(); root.update()
+check("麥克風和耳機同一張卡：耳機延遲、獨佔不顯示", a._same_card() and not a.lat_row.winfo_manager())
+_t = a._devmode_text(_FakeDT({"in": (10.0, 10.0, 48000), "mon": (10.0, 10.0, 48000)}))
+check("同一張卡：「Windows 給的」不會叫你勾麥克風獨佔", "麥克風獨佔" not in _t and "內建驅動" in _t, _t)
+a.mini.show(); root.update()
+check("同一張卡：縮小版沒有耳延", "耳延" not in a.mini.vals and "伴奏" in a.mini.vals)
+a.mini.expand(); root.update()
+a.dev_in.set("五星級的 (Tenlamp G3 SoundCard)")
+a._refresh_dev_ui(); root.update()
+check("不同聲卡：耳機延遲、獨佔出現", not a._same_card() and a.lat_row.winfo_manager() == "grid")
+a.dev_in.set(_di); a.dev_mon.set(_dm); a._refresh_dev_ui(); root.update()
 a.g_monlat.set(10); a.apply()
 check("耳機延遲拉桿會送到引擎", abs(a.eng.gains.get("monlat", -1) - 0.10) < 1e-9 and hasattr(a, "lbl_monlat"))
 a.g_monlat.set(50); a.apply()
 a.in_excl.set(1); a.on_in_excl(); a.in_excl.set(0); a.on_in_excl()
 check("麥克風獨佔可以勾、取消（沒開始時也不會出錯）", a.in_excl.get() == 0)
-
-
-class _FakeDT:      # 假的引擎：只給「Windows 給的模式」那幾個數字
-    def __init__(self, dt, mon_ex=False, in_ex=False):
-        self.dev_timing, self.mon_exclusive, self.in_exclusive, self.running = dt, mon_ex, in_ex, True
 
 
 _t = a._devmode_text(_FakeDT({"in": (2.6667, 0, 48000), "mon": (10.0, 2.6667, 44100)}, in_ex=True))

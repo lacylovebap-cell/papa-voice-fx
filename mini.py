@@ -4,7 +4,7 @@
 - 麥克風／耳機／直播／伴奏四條小聲波
 - 可以拉視窗邊邊放大縮小（整個等比例放大，字、按鈕、聲波一起變）
 - 試聽：原本／直播／外放
-- 拉桿（每條前後都有 −／＋）：伴奏、耳機伴奏、耳機混響、整體混響
+- 拉桿（每條前後都有 −／＋）：伴奏、耳機伴奏、耳機混響、整體混響；耳機延遲只在麥克風、耳機不同聲卡時出現
 - 效果：無效果、說話、修音、電音、電話、答錄機、機器人
 - 一鍵：5 個（縮小版自己選要哪 5 個，跟完整版的一鍵按鈕分開）
 - 錄音：小圓鈕，按一下開始、再按一下停止
@@ -219,9 +219,10 @@ class MiniWindow:
         right = tk.Frame(body, bg=A.C_BG)
         right.pack(side="left", padx=(3, 0), anchor="n")
         self.vals = {}
-        for name, var, lo, hi in (("伴奏", a.g_bgm, 0, 200), ("耳伴", a.g_monbgm, 50, 300),
-                                  ("耳混", a.g_monrv, 0, 100), ("混響", a.g_rvall, 0, 200),
-                                  ("耳延", a.g_monlat, 0, 100)):
+        sliders = [("伴奏", a.g_bgm, 0, 200), ("耳伴", a.g_monbgm, 50, 300), ("耳混", a.g_monrv, 0, 100), ("混響", a.g_rvall, 0, 200)]
+        if not a._same_card():          # 耳機延遲：同一張卡是一條線在跑，用不到就不放
+            sliders.append(("耳延", a.g_monlat, 0, 100))
+        for name, var, lo, hi in sliders:
             r = tk.Frame(right, bg=A.C_BG)
             r.pack(fill="x")
             self._lbl(r, name, width=3, anchor="w").pack(side="left")
