@@ -403,6 +403,8 @@ struct Engine {
     std::atomic<double> in_clip{0};
     std::atomic<long> xruns{0}, errors{0};
     double latency_ms = 0;
+    KeyFinder keyf;            // 聽伴奏判斷調（只在伴奏那條線用）
+    std::atomic<int> bgm_key{-1};
     double mon_fill = 0;       // 耳機對時緩衝平均存了幾個樣本（算即時延遲用）
     double lat_fixed = 0;      // 延遲裡固定的部分（收音＋耳機裝置＋處理）
     std::chrono::steady_clock::time_point t_start;
@@ -545,12 +547,13 @@ struct Engine {
         lv_inp.store(pk_in);
         if (pk_in > 0.97f) in_clip.store(1.0); else in_clip.store(in_clip.load() * 0.995);
 
+        fx->tuner.key_bgm = bgm_key.load();
         fx->process(tmp_y.data(), frames);
         const Tuner& t = fx->tuner;
         info[0].store(t.f);
         info[1].store(t.voiced ? t.det : -1);
         info[2].store((t.voiced && t.p.mode != M_OFF) ? t.target : -1);
-        info[3].store(t.keyt.key);
+        info[3].store(t.the_key());
         info[4].store(t.cur);
         info[5].store(fx->deesser.reduced);
 
@@ -801,6 +804,8 @@ struct Engine {
         }
         e->lv_bgm_cap.store(pk);
         e->bgm_ring.write(m, frames);
+        e->keyf.feed(x, (int)frames);              // 聽伴奏判斷調（和聲、合唱用）
+        e->bgm_key.store(e->keyf.key);
     }
 
     // ---- 裝置
@@ -842,6 +847,7 @@ struct Engine {
         mon_id = pb[mon_idx].id; mon_id_ok = true;
         in_ex_allow = in_ex_prio = mon_ex_allow = mon_ex_prio = -1; in_ex_hr = mon_ex_hr = 0;
         in_excl_err = mon_excl_err = 0;
+        keyf.reset(); bgm_key.store(-1);
         mon_ring_l.clear(); mon_ring_r.clear();
         mon_target = (size_t)block * 2; mon_underruns = 0;
         if (sep_mode) {
@@ -1132,6 +1138,7 @@ PAPA_API void papa_status(double* o) {
     o[32] = e.mon_per_ms; o[33] = e.mon_min_ms; o[34] = e.mon_rate;         // 🎧 同上
     o[35] = e.in_excl_err; o[36] = e.mon_excl_err;                          // 獨佔沒成功的原因（錯誤碼）
     o[37] = e.in_ex_allow; o[38] = e.in_ex_prio; o[39] = e.in_ex_hr;        // 🎤 Windows 的「允許獨佔」「獨佔優先」、試獨佔的回答
+    o[43] = e.bgm_key.load();                                                // 聽伴奏判斷出來的調（-1＝還不知道）
     o[40] = e.mon_ex_allow; o[41] = e.mon_ex_prio; o[42] = e.mon_ex_hr;     // 🎧 同上
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }

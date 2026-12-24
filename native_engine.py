@@ -254,6 +254,12 @@ class Engine:
         return int(s[35]), int(s[36])
 
     @property
+    def bgm_key(self):
+        """聽伴奏判斷出來的調（0＝C … 11＝B，大調；小調＝它的關係大調）；還不知道是 None。"""
+        k = int(self._st()[43])
+        return None if k < 0 else k
+
+    @property
     def excl_probe(self):
         """獨佔沒成功時問 Windows 的結果：{"in": (允許獨佔, 獨佔優先, 試獨佔的回答), "mon": (…)}。
         前兩個是控制台裡那兩個勾（1 勾、0 沒勾、-1 問不到），最後一個是 Windows 的原始回答（HRESULT，0＝沒問）。"""

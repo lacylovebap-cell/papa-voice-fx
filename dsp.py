@@ -466,7 +466,10 @@ REVERB_TYPES = {
     "教堂": (1.55, 0.90, 0.45, 45.0, 1.0, 100.0),
     # CD 絲滑板式：參考 Valhalla VintageVerb「Smooth Plate／1970s」— 偏暗、柔順、預延遲 25 ms、約 2 秒
     "CD 絲滑板式": (0.85, 0.72, 0.30, 25.0, 1.0, 0.0),
+    "回音": (1.00, 0.40, 0.50, 40.0, 0.5, 200.0),     # 長度＝重複幾次、預延遲×5＝隔多久、寬度＝左右跳
+    "空靈": (1.45, 0.88, 0.65, 20.0, 1.0, 250.0),     # 尾巴多一層高八度（C++ 引擎才有高八度，備用引擎只有長殘響）
 }
+RT_ECHO = 7
 REVERB_NAMES = list(REVERB_TYPES)        # 類型編號：0＝關，1 起依序對應
 REVERB_LAYERS = 3
 REVERB_FIELDS = ("type", "mix", "size", "bright", "pre", "width", "lowcut")
@@ -575,11 +578,24 @@ class ReverbLayer:
     def active(self):
         return self.type > 0 and self.mix > 0.001
 
+    def _echo(self, x):
+        """回音（備用引擎的簡單版：不左右跳）。"""
+        n, P = len(x), int(self.sr * 0.52)
+        if getattr(self, "_eb", None) is None:
+            self._eb, self._ew = np.zeros(P), 0
+        D = int(min(P - n - 1, max(n, self.pre_ms * 5.0 * self.sr / 1000)))
+        e = self._eb[(self._ew - D + np.arange(n)) % P]
+        self._eb[(self._ew + np.arange(n)) % P] = x + e * 0.78 * min(1.0, max(0.0, self.size))
+        self._ew = (self._ew + n) % P
+        return e * (self.mix * 1.1), np.zeros(n)
+
     def process(self, y):
         """回傳 (中間, 兩側)：中間加到人聲（直播只聽得到這個），兩側只在耳機做出左右寬度。"""
         x = y
         if self.hp is not None:
             x = self.hp(x)
+        if self.type == RT_ECHO:
+            return self._echo(x)
         if self.pre > 0:
             P = len(self.pre_buf)
             ext = np.concatenate((self.pre_buf, x))

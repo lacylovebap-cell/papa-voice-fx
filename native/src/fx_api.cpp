@@ -51,6 +51,21 @@ PAPA_API int papa_fx_set(void* h, const char* key, double v) {
     else if (k == "thick") p.thick = v;
     else if (k == "widen") p.widen = v;
     else if (k == "gate") p.gate = v; else if (k == "dehum") p.dehum = v > 0.5;
+    else if (k == "key_src") t.key_src = (int)v;
+    else if (k == "key_bgm") fx->tuner.key_bgm = (int)v;
+    else if (k == "vmix") p.vmix = v;
+    else if (k == "vpitch") p.vpitch = v;
+    else if (k == "vform") p.vform = v;
+    else if (k == "harm_hi") p.harm_hi = v;
+    else if (k == "harm_lo") p.harm_lo = v;
+    else if (k == "harm_oct") p.harm_oct = v;
+    else if (k == "choir") p.choir = v;
+    else if (k == "choir_oct") p.choir_oct = v;
+    else if (k == "vinyl") p.vinyl = v > 0.5;
+    else if (k == "vinyl_wow") p.vinyl_wow = v;
+    else if (k == "vinyl_noise") p.vinyl_noise = v;
+    else if (k == "tone") p.tone = (int)v;
+    else if (k == "warm") p.warm = v;
     else if (k == "window_ms") fx->tuner.set_window(v);
     else if (fx->set_reverb_key(k, v)) return 1;
     else return 0;
@@ -79,7 +94,7 @@ PAPA_API void papa_fx_info(void* h, double* out) {
     out[0] = t.f;
     out[1] = t.voiced ? t.det : -1;
     out[2] = (t.voiced && t.p.mode != M_OFF) ? t.target : -1;
-    out[3] = t.keyt.key;
+    out[3] = t.the_key();
     out[4] = t.cur;
     out[5] = fx->deesser.reduced;
 }
@@ -90,4 +105,12 @@ PAPA_API void papa_fx_shift_state(void* h, double* out) {
     out[0] = fx->tuner.da;
     out[1] = fx->tuner.fading ? fx->tuner.db : -1;
     out[2] = (double)fx->tuner.splices;
+}
+
+// 測試用：聽一段伴奏（立體聲交錯）判斷調；out[0]=調（大調，-1 不知道）out[1]=像不像
+PAPA_API void papa_test_key(const float* st, int n, double sr, double* out) {
+    KeyFinder* k = new KeyFinder(sr);
+    k->feed(st, n);
+    out[0] = k->key; out[1] = k->conf;
+    delete k;
 }

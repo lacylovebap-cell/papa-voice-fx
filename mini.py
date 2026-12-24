@@ -5,7 +5,7 @@
 - 可以拉視窗邊邊放大縮小（整個等比例放大，字、按鈕、聲波一起變）
 - 試聽：原本／直播／外放
 - 拉桿（每條前後都有 −／＋）：伴奏、耳機伴奏、耳機混響、整體混響；耳機延遲只在麥克風、耳機不同聲卡時出現
-- 效果：無效果、說話、修音、電音、電話、答錄機、機器人
+- 效果（兩排）：無效果、說話、修音、電音、電話、答錄機、機器人；和聲、合唱、男聲、娃娃音、老唱片
 - 一鍵：5 個（縮小版自己選要哪 5 個，跟完整版的一鍵按鈕分開）
 - 錄音：小圓鈕，按一下開始、再按一下停止
 """
@@ -16,6 +16,7 @@ from tkinter import ttk
 MINI_FONT = 8
 MINI_FX = [("無", None), ("說話", "talk"), ("修音", "sing"), ("電音", "electro"),
            ("電話", "phone"), ("答錄", "machine"), ("機器", "robot")]
+MINI_FX2 = [("和聲", "harmony"), ("合唱", "choir"), ("男聲", "male"), ("娃娃", "doll"), ("唱片", "vinyl")]
 MINI_OC_DEFAULT = ["CD", "流行", "甜歌", "抒情", "古風", "悲傷", "說唱", "御姐說唱", "破碎感", "清唱"]
 MINI_OC_SLOTS = 10        # 縮小版的一鍵：兩排、每排 5 個
 MINI_SCALE_MIN, MINI_SCALE_MAX = 0.8, 3.0
@@ -234,14 +235,15 @@ class MiniWindow:
             vl.pack(side="left")
             self.vals[name] = (var, vl)
 
-        fx = tk.Frame(w, bg=A.C_BG)
-        fx.pack(fill="x", padx=2, pady=(0, 1))
         self.fx_btns = {}
-        for i, (t, key) in enumerate(MINI_FX):
-            b = self._btn(fx, t, (lambda k=key: a.clear_fx()) if key is None else (lambda k=key: a.preset(k)))
-            b.grid(row=0, column=i, sticky="ew", padx=(0, 1))
-            fx.columnconfigure(i, weight=1)
-            self.fx_btns[key] = b
+        for line in (MINI_FX, MINI_FX2):
+            fx = tk.Frame(w, bg=A.C_BG)
+            fx.pack(fill="x", padx=2, pady=(0, 1))
+            for i, (t, key) in enumerate(line):
+                b = self._btn(fx, t, (lambda k=key: a.clear_fx()) if key is None else (lambda k=key: a.preset(k)))
+                b.grid(row=0, column=i, sticky="ew", padx=(0, 1))
+                fx.columnconfigure(i, weight=1)
+                self.fx_btns[key] = b
 
         # 常用開關：伴奏、去人聲、變聲、復原上一個一鍵
         sw = tk.Frame(w, bg=A.C_BG)

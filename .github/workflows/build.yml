@@ -27,6 +27,7 @@ jobs:
       - name: 測試 C++ 底層引擎
         run: |
           python test_native_dsp.py; if ($LASTEXITCODE -ne 0) { throw "test_native_dsp.py 有失敗" }
+          python test_new_fx.py; if ($LASTEXITCODE -ne 0) { throw "test_new_fx.py 有失敗" }
           python test_lowlat.py; if ($LASTEXITCODE -ne 0) { throw "test_lowlat.py 有失敗" }
           python test_native_engine.py; if ($LASTEXITCODE -ne 0) { throw "test_native_engine.py 有失敗" }
       - name: 離線測試

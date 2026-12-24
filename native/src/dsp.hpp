@@ -83,7 +83,55 @@ struct Biquad {
         if (bypass) return;
         for (int i = 0; i < n; i++) x[i] = tick(x[i]);
     }
+    // 換頻率但留著目前的狀態（重新建一個會從 0 開始，會「啵」一下）
+    void retune(double f, double g, double qq) { f0 = f; q = qq; set_gain(g); }
 };
+
+// ---------------------------------------------------------------- 換設定時慢慢換過去（邊唱邊切效果、一鍵不會「啵」）
+// 線性走到新的值，走完剛好等於目標：沒有在換的時候，聲音跟直接設定一模一樣。
+static const double GLIDE_S = 0.015;
+struct Glide {
+    double v = 0, to = 0, st = 0; int left = 0;
+    void set(double x, int len, bool now) {
+        if (now) { v = to = x; left = 0; return; }
+        if (x == to) return;
+        to = x; left = std::max(1, len); st = (to - v) / left;
+    }
+    bool moving() const { return left > 0; }
+    inline double tick() { if (left > 0) v = --left ? v + st : to; return v; }
+};
+struct GlideEq {
+    static const int STEP = 16;
+    Biquad b; double to = 0, st = 0; int left = 0;
+    bool nxt = false; double nf = 0, nq = 0, ng = 0;       // 要換到別的頻率：先轉平、換過去、再轉起來
+    GlideEq& operator=(const Biquad& x) { b = x; to = x.gain; left = 0; nxt = false; return *this; }
+    int steps() const { return std::max(1, (int)(GLIDE_S * b.sr / STEP)); }
+    void gain(double g, bool now) {
+        if (now) { b.set_gain(g); to = g; left = 0; return; }
+        if (g == to) return;
+        to = g; left = steps(); st = (to - b.gain) / left;
+    }
+    void band(double f, double g, double q, bool now) {    // f＝0：這一格不用（轉平）
+        nxt = false;
+        if (f <= 0) { gain(0, now); return; }
+        if (now) { b = Biquad(b.kind, f, b.sr, g, q); to = g; left = 0; return; }
+        if (f == b.f0 && q == b.q) { gain(g, false); return; }
+        if (b.bypass && left == 0) { b = Biquad(b.kind, f, b.sr, 0, q); to = 0; gain(g, false); return; }
+        gain(0, false); nxt = true; nf = f; nq = q; ng = g;
+    }
+    void run(double* y, int n) {
+        if (left == 0 && !nxt) { b.run(y, n); return; }
+        for (int i = 0; i < n; i += STEP) {
+            if (left > 0) { left--; b.set_gain(left ? b.gain + st : to); if (b.bypass) b.reset(); }
+            if (left == 0 && nxt) { nxt = false; b = Biquad(b.kind, nf, b.sr, 0, nq); to = 0; gain(ng, false); }
+            b.run(y + i, std::min((int)STEP, n - i));
+        }
+    }
+};
+
+}  // namespace papa
+#include "voices.hpp"
+namespace papa {
 
 // ---------------------------------------------------------------- 判斷調
 static const int SCALE_MAJOR[7] = {0, 2, 4, 5, 7, 9, 11};
@@ -145,6 +193,7 @@ struct TunerParams {
     double tol = 0.0;       // 自然修音：容許誤差（半音）。已經夠準的就不修，聽起來不會被「拉平」
     double predict = 2.0;   // 以「參考區塊（256）」為單位
     double vibrato = 0.0;   // 自然顫音（dB）
+    int key_src = 0;        // 判斷調要聽誰的：0＝歌聲（電音、自然修音照舊）　1＝伴奏（和聲用，比較準）　2～13＝自己指定 C～B
 };
 
 struct Tuner {
@@ -169,6 +218,8 @@ struct Tuner {
     double unv_t = 1.0;           // 連續沒偵測到音高的時間（秒）
     bool has_held = false; double held = 0;
     KeyTracker keyt;
+    int key_bgm = -1;             // 引擎聽伴奏判斷出來的調（-1＝不知道）
+    int the_key() const { return p.key_src >= 2 ? p.key_src - 2 : (p.key_src == 1 && key_bgm >= 0 ? key_bgm : keyt.key); }
     double key_timer = 0;
     double dsm = 0;
     double vc = 0, vt = 0;        // 顫音中心（約 0.25 秒）、自然顫音額外加的量
@@ -223,7 +274,7 @@ struct Tuner {
     double quantize(double d) {
         int m = p.mode;
         if (m == M_NATURAL || m == M_ELECTRO) {
-            int k = keyt.key;
+            int k = the_key();
             if (k < 0) return (double)std::lround(d);
             bool al[12] = {false};
             for (int i = 0; i < 7; i++) al[(SCALE_MAJOR[i] + k) % 12] = true;
@@ -440,14 +491,11 @@ struct Tuner {
 
 // ---------------------------------------------------------------- 壓縮
 struct Compressor {
-    double gain_db = 0, amount = 0.4;
+    double gain_db = 0, amount = 0.4, mk0 = -1;
     void process(double* x, int n) {
         double c = amount;
         double blocks = n / REF_BLOCK;
-        if (c <= 0.001) {
-            gain_db *= std::pow(0.9, blocks);
-            if (std::fabs(gain_db) < 0.01) return;
-        }
+        if (c <= 0.001 && std::fabs(gain_db) < 0.01 && (mk0 < 0 || mk0 == 1.0)) { gain_db = 0; mk0 = 1.0; return; }
         double e = 0;
         for (int i = 0; i < n; i++) e += x[i] * x[i];
         double level = 20 * std::log10(std::max(std::sqrt(e / n), 1e-5));
@@ -455,11 +503,14 @@ struct Compressor {
         double tgt = c > 0.001 ? std::min(0.0, (thr - level) * (1 - 1 / ratio)) : 0.0;
         double coef = tgt < gain_db ? 1 - std::pow(0.4, blocks) : 1 - std::pow(0.92, blocks);
         double nw = gain_db + (tgt - gain_db) * coef;
-        double mk = 1.0 + 0.4 * c;
+        if (c <= 0.001) nw = gain_db * std::pow(0.83, blocks);
+        double mk = c <= 0.001 ? 1.0 : 1.0 + 0.4 * c;
+        if (mk0 < 0) mk0 = mk;
         for (int i = 0; i < n; i++) {
             double gdb = gain_db + (nw - gain_db) * i / n;
-            x[i] *= std::pow(10.0, gdb / 20) * mk;
+            x[i] *= std::pow(10.0, gdb / 20) * (mk0 == mk ? mk : mk0 + (mk - mk0) * (i + 1) / n);
         }
+        mk0 = mk;
         gain_db = nw;
     }
 };
@@ -467,7 +518,8 @@ struct Compressor {
 // ---------------------------------------------------------------- 混響
 // 類型：(延遲倍率, 殘響長度, 明亮度, 預延遲 ms, 立體寬度, 低頻清除 Hz)，順序與 dsp.py REVERB_TYPES 相同
 struct ReverbType { double scale, size, bright, pre, width, lowcut; };
-static const int REVERB_NTYPES = 6;
+static const int REVERB_NTYPES = 8;
+static const int RT_ECHO = 7, RT_SHIMMER = 8;
 static const ReverbType REVERB_TYPES[REVERB_NTYPES] = {
     {1.00, 0.62, 1.00, 0.0, 1.0, 0.0},     // 經典
     {0.55, 0.45, 0.60, 4.0, 0.7, 150.0},   // 房間
@@ -475,6 +527,8 @@ static const ReverbType REVERB_TYPES[REVERB_NTYPES] = {
     {1.25, 0.75, 0.55, 25.0, 1.0, 120.0},  // 大廳
     {1.55, 0.90, 0.45, 45.0, 1.0, 100.0},  // 教堂
     {0.85, 0.72, 0.30, 25.0, 1.0, 0.0},    // CD 絲滑板式（Valhalla Smooth Plate／1970s 風格）
+    {1.00, 0.40, 0.50, 40.0, 0.5, 200.0},  // 回音：長度＝重複幾次、預延遲×5＝隔多久（40＝200 ms）、寬度＝左右跳
+    {1.45, 0.88, 0.65, 20.0, 1.0, 250.0},  // 空靈：尾巴多一層高八度，亮亮飄飄的
 };
 static const int REVERB_LAYERS = 3;
 
@@ -491,6 +545,10 @@ struct ReverbCore {
         for (auto& v : cb) v.assign(CMAX, 0.0);
         for (auto& v : ab) v.assign(AMAX, 0.0);
         set_scale(scale);
+    }
+    void clear() {
+        for (int k = 0; k < 8; k++) { fl[k] = 0; std::fill(cb[k].begin(), cb[k].end(), 0.0); }
+        for (int k = 0; k < 4; k++) std::fill(ab[k].begin(), ab[k].end(), 0.0);
     }
     void set_scale(double scale) {
         static const int COMB[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
@@ -533,10 +591,19 @@ struct ReverbLayer {
     int pw = 0, pre = 0;
     Biquad hp; bool hp_on = false; double hp_f = -1;
     Biquad lpL, lpR; bool lp_on = false; double lp_f = -1;   // 高頻柔化
+    Echo echo; OctUp oct;                                    // 「回音」「空靈」用
+    int pre0 = 0; Glide pf, wg;                              // 預延遲、寬度換掉時慢慢換
+    bool ran = false, dirt = false;                          // 處理過聲音了沒、裡面有沒有殘留
+    void wipe() {                                            // 清乾淨（不然下次打開會聽到很久以前的尾巴）
+        if (!dirt) return;
+        L.clear(); R.clear(); std::fill(pbuf.begin(), pbuf.end(), 0.0); echo.clear(); oct.clear();
+        hp.reset(); lpL.reset(); lpR.reset(); dirt = false;
+    }
     void init(double s) {
         sr = s;
         L.init(s, 1.0, 0); R.init(s, 1.0, 23);
         pbuf.assign((size_t)(s * 0.12), 0.0);
+        echo.init(s); echo.clear();
     }
     void set_type(int t) {
         t = std::max(0, std::min(REVERB_NTYPES, t));
@@ -545,39 +612,100 @@ struct ReverbLayer {
         if (type > 0) {
             L.set_scale(REVERB_TYPES[type - 1].scale); R.set_scale(REVERB_TYPES[type - 1].scale);
             std::fill(pbuf.begin(), pbuf.end(), 0.0);
+            echo.clear(); oct.clear();
         }
     }
     void update() {
         auto cl = [](double v) { return std::min(1.0, std::max(0.0, v)); };
         for (ReverbCore* c : {&L, &R}) { c->g = 0.75 + 0.22 * cl(size); c->damp = (1.0 - cl(bright)) * 0.7; }
-        pre = (int)(std::min(100.0, std::max(0.0, pre_ms)) * sr / 1000);
+        const int np = (int)(std::min(100.0, std::max(0.0, pre_ms)) * sr / 1000), gl = (int)(GLIDE_S * sr);
+        if (np != pre) { pre0 = pre; pre = np; pf.set(ran ? 0.0 : 1.0, 1, true); pf.set(1.0, gl, false); }
+        wg.set(cl(width), gl, !ran);
         double f = std::min(800.0, std::max(0.0, lowcut));
         if (f != hp_f) {
             hp_f = f;
+            const bool was = hp_on;
             hp_on = f >= 20;
-            if (hp_on) hp = Biquad(BQ_HP, f, sr, 0, 0.707);
+            if (hp_on && was) hp.retune(f, 0, 0.707);
+            else if (hp_on) hp = Biquad(BQ_HP, f, sr, 0, 0.707);
         }
         double b = cl(bright);
         double fl = 3000.0 + 15000.0 * b * b;
         if (fl != lp_f) {
             lp_f = fl;
+            const bool was = lp_on;
             lp_on = fl < 17500;
-            if (lp_on) { lpL = Biquad(BQ_LP, fl, sr, 0, 0.707); lpR = Biquad(BQ_LP, fl, sr, 0, 0.707); }
+            if (lp_on && was) { lpL.retune(fl, 0, 0.707); lpR.retune(fl, 0, 0.707); }
+            else if (lp_on) { lpL = Biquad(BQ_LP, fl, sr, 0, 0.707); lpR = Biquad(BQ_LP, fl, sr, 0, 0.707); }
         }
     }
     bool active() const { return type > 0 && mix > 0.001; }
     inline void tick(double y, double& m, double& sd) {
+        ran = dirt = true;
+        const double wd = wg.tick();
         double x = hp_on ? hp.tick(y) : y;
+        if (type == RT_ECHO) {
+            const double b = std::min(1.0, std::max(0.0, bright));
+            double em, es;
+            echo.tick(x, pre_ms * 5.0, 0.78 * std::min(1.0, std::max(0.0, size)), 0.12 + 0.80 * b * b, em, es);
+            const double k = mix * 1.1;
+            m = em * k; sd = es * k * wd;
+            return;
+        }
+        if (type == RT_SHIMMER) x = 0.55 * x + 0.95 * oct.tick(x);
         int P = (int)pbuf.size();
         pbuf[pw] = x;
         double xin = pbuf[(pw - pre + P) % P];
+        if (pf.moving()) { const double a = pf.tick(); xin = xin * a + pbuf[(pw - pre0 + P) % P] * (1 - a); }
         if (++pw >= P) pw = 0;
         double l = L.tick(xin), r = R.tick(xin);
         if (lp_on) { l = lpL.tick(l); r = lpR.tick(r); }
         double k = mix * 1.6 * std::sqrt(2.0);
         m = (l + r) * 0.5 * k;
-        sd = (l - r) * 0.5 * k * std::min(1.0, std::max(0.0, width));
+        sd = (l - r) * 0.5 * k * wd;
     }
+};
+
+// 一條混響通道。換成別種混響時：舊的不再收聲音、尾巴自己響完，新的同時從頭開始 → 不會「啵」，也不會突然斷掉
+struct ReverbSlot {
+    int type = 0; double mix = 0, size = 0.6, bright = 1.0, pre_ms = 0, width = 1.0, lowcut = 0;      // 想要的設定
+    ReverbLayer lay[2];
+    Glide send[2], wet[2];
+    int cur = 0; long tail = 0; double sr = 48000; bool dirty = true, ran = false;
+    void init(double s) { sr = s; for (auto& l : lay) l.init(s); send[0].set(1, 1, true); }
+    void set_type(int t) { type = std::max(0, std::min(REVERB_NTYPES, t)); }
+    void update() { dirty = true; }
+    void put(ReverbLayer& l) { l.set_type(type); l.size = size; l.bright = bright; l.pre_ms = pre_ms; l.width = width; l.lowcut = lowcut; l.update(); }
+    void sync() {                                        // 每一塊聲音開始前
+        if (tail > 0 && tail <= (long)(0.3 * sr)) wet[1 - cur].set(0, (int)tail, false);
+        if (!dirty) return;
+        const int gl = (int)(GLIDE_S * sr), o = 1 - cur;
+        if (!ran) { put(lay[cur]); wet[cur].set(mix, 1, true); dirty = false; return; }
+        if (type == lay[cur].type) { put(lay[cur]); wet[cur].set(mix, gl, false); dirty = false; return; }
+        if (tail > 0 && lay[o].type != type) {           // 連續換三種：上上一個的尾巴先收掉（15 ms），再把位子讓出來
+            if (wet[o].v > 0) { wet[o].set(0, gl, false); return; }
+            tail = 0;
+        }
+        if (tail <= 0) { lay[o].wipe(); lay[o].ran = false; send[o].set(0, 1, true); wet[o].set(mix, 1, true); }
+        put(lay[o]);
+        send[o].set(1, gl, false); wet[o].set(mix, gl, false);
+        send[cur].set(0, gl, false);
+        tail = lay[cur].type > 0 && (wet[cur].v > 0.001 || wet[cur].moving()) ? (long)(5.0 * sr) : 0;
+        cur = o; dirty = false;
+    }
+    bool live(int i) const { return lay[i].type > 0 && (wet[i].v > 0.001 || wet[i].moving()); }
+    bool active() const { return live(cur) || tail > 0; }
+    inline void tick(double y, double& m, double& sd) {
+        ran = true; m = sd = 0;
+        if (live(cur)) { lay[cur].mix = wet[cur].tick(); lay[cur].tick(y * send[cur].tick(), m, sd); }
+        if (tail > 0) {
+            ReverbLayer& l = lay[1 - cur];
+            double a, b;
+            l.mix = wet[1 - cur].tick(); l.tick(y * send[1 - cur].tick(), a, b);
+            m += a; sd += b; tail--;
+        }
+    }
+    void rest() { ran = true; for (int i = 0; i < 2; i++) if (!(i == cur ? live(i) : tail > 0)) lay[i].wipe(); }     // 沒在響的：清乾淨
 };
 
 // ---------------------------------------------------------------- 人聲質感（CD 質感）
@@ -607,10 +735,7 @@ struct Leveler {
     double sr, gdb = 0, nf = -60;   // nf＝目前的底噪大小（自動追蹤）
     Leveler(double s = 48000) : sr(s) {}
     void process(double* y, int n, double amt) {
-        if (amt <= 0.001) {
-            gdb *= 0.9;
-            if (std::fabs(gdb) < 0.01) { gdb = 0; return; }
-        }
+        if (amt <= 0.001 && std::fabs(gdb) < 0.01) { gdb = 0; return; }
         double e = 0;
         for (int i = 0; i < n; i++) e += y[i] * y[i];
         double lvl = 20 * std::log10(std::sqrt(e / n + 1e-12));
@@ -625,6 +750,7 @@ struct Leveler {
         }
         double dt = n / sr;
         double nw = gdb + (want - gdb) * (1 - std::exp(-dt / tau));
+        if (amt <= 0.001) nw = gdb * std::exp(-dt / 0.025);          // 關掉：很快但平順地放開（以前一塊一塊跳）
         for (int i = 0; i < n; i++) {
             double g = std::pow(10.0, (gdb + (nw - gdb) * (i + 1) / n) / 20);
             double z = y[i] * g, a = std::fabs(z);
@@ -643,8 +769,10 @@ struct ElectroLayer {
     long long t = 0;
     Biquad air, pres;
     ElectroLayer(double s = 48000) : sr(s), buf(1 << 15, 0.0), air(BQ_HIGHSHELF, 9000, s, 5.0), pres(BQ_PEAKING, 4500, s, 2.5, 0.9) {}
-    void process(double* y, int n, double amt) {
+    void start() { std::fill(buf.begin(), buf.end(), 0.0); air.reset(); pres.reset(); }     // 重新打開：不要聽到上次留下來的聲音
+    void process(double* y, int n, Glide& am) {
         for (int i = 0; i < n; i++) {
+            const double amt = am.tick();
             buf[w] = y[i];
             double tt = (double)(t + i) / sr;
             double dbl = 0;
@@ -670,11 +798,12 @@ struct ElectroLayer {
 struct MetalComb {
     // 共鳴強度與延遲長度逐點平滑（約 8 ms／6 ms），開關或換音時不會「啵」
     double sr; std::vector<double> buf; int L = 4096, w = 0; double D = 200, Dt = 200, g = 0, kg, kd;
+    Glide am;
     MetalComb(double s = 48000) : sr(s), buf(4096, 0.0) {
         kg = 1 - std::exp(-1.0 / (0.008 * s)); kd = 1 - std::exp(-1.0 / (0.006 * s));
     }
     void process(double* x, int n, double amt, bool has_midi, double midi) {
-        if (amt <= 0.001 && g < 1e-4) {
+        if (amt <= 0.001 && g < 1e-4 && am.v <= 0.001 && !am.moving()) {
             for (int i = 0; i < n; i++) { buf[w] = x[i]; w = (w + 1) % L; }
             g = 0;
             return;
@@ -691,7 +820,8 @@ struct MetalComb {
             double a = buf[(size_t)(((w - i0) % L + L) % L)], b = buf[(size_t)(((w - i0 - 1) % L + L) % L)];
             double y = x[i] + g * (a * (1 - fr) + b * fr);
             buf[w] = y; w = (w + 1) % L;
-            x[i] = x[i] * (1 - amt) + y * (1 - g) * amt;
+            const double a2 = am.tick();
+            x[i] = x[i] * (1 - a2) + y * (1 - g) * a2;
         }
     }
 };
@@ -708,11 +838,11 @@ struct DeEsser {
             double hb = hp2.tick(hp1.tick(y[i]));
             s += hb * hb; t += y[i] * y[i];
         }
-        if (amt <= 0.001) { g = 1.0; shelf.set_gain(0.0); return; }
+        if (amt <= 0.001 && g > 0.995) { g = 1.0; reduced = 0; shelf.set_gain(0.0); return; }
         s = std::sqrt(s / n) + 1e-9; t = std::sqrt(t / n) + 1e-9;
         double rel = 20 * std::log10(s / t);
         double thr = -6.0 - 8.0 * amt;
-        double excess = std::max(0.0, rel - thr);
+        double excess = amt > 0.001 ? std::max(0.0, rel - thr) : 0.0;
         double gdb = excess > 0 ? -std::min(14.0 * amt + 2.0, excess * (0.6 + 0.4 * amt)) : 0.0;
         double want = std::pow(10.0, gdb / 20);
         double blocks = n / REF_BLOCK;
@@ -813,6 +943,11 @@ struct FxParams {
     double loud = 0, clarity = 0, thick = 0, widen = 0;   // 人聲質感（預設關閉）
     double gate = 0;                                      // 降噪（預設關閉）
     bool dehum = false;                                   // 去電流聲
+    double vmix = 0, vpitch = 0, vform = 0;               // 換聲線：男聲（低八度＋粗）、娃娃音（細）
+    double harm_hi = 0, harm_lo = 0, harm_oct = 0;        // 和聲：高三度、低六度、低八度
+    double choir = 0, choir_oct = 0;                      // 合唱：幾個分身一起唱、加高低八度
+    bool vinyl = false; double vinyl_wow = 0.5, vinyl_noise = 0.4;   // 老唱片
+    int tone = 0; double warm = 0;                        // 音色、溫暖（一鍵用）
 };
 
 struct VoiceFx {
@@ -822,29 +957,36 @@ struct VoiceFx {
     FxParams p;
     Biquad card_eq[2];
     Biquad ph[4];
-    double ph_mix = 0;
+    Glide ph_g, pd_g, mch_g, rb_g, el_g, th_g, wd_g;
+    bool ran = false, el_on = false;
     Biquad mch[6];
-    double m_mix = 0;
-    Biquad eq[3];
+    GlideEq eq[3];
     Compressor comp;
     ElectroLayer electro;
     DeEsser deesser;
     MetalComb metal;
-    Biquad color_eq[5];
+    GlideEq color_eq[5];
     int color_cur = -1;
-    ReverbLayer layers[REVERB_LAYERS];
-    Biquad clar[3];
+    ReverbSlot layers[REVERB_LAYERS];
+    GlideEq clar[3];
     Doubler doubler;
     Leveler leveler;
     NoiseGate gate;
     DeHum dehum;
+    GrainVoices voices;
+    Vinyl vinyl;
+    Tone tone;
+    Warm warm;
+    Biquad vs_eq[2];                      // 分身左右寬度那條的變聲音色
+    std::vector<double> vm, vs;
     std::vector<float> side;
     std::vector<float> rv_wet, rv_side;   // 混響的部分（耳機混響用）        // 混響的左右差（只給耳機做立體寬度）
     double ring_ph = 0;
     std::vector<double> t1, t2;
 
     VoiceFx(double s = 48000, double window_ms = 21.0)
-        : sr(s), tuner(s, window_ms), electro(s), deesser(s), metal(s), doubler(s), leveler(s), gate(s), dehum(s) {
+        : sr(s), tuner(s, window_ms), electro(s), deesser(s), metal(s), doubler(s), leveler(s), gate(s), dehum(s), voices(s), vinyl(s), tone(s), warm(s) {
+        vs_eq[0] = Biquad(BQ_LOWSHELF, 350, s, -6.0); vs_eq[1] = Biquad(BQ_PEAKING, 3200, s, -5.0, 1.4);
         clar[0] = Biquad(BQ_PEAKING, 250, s, 0.0, 1.0); clar[1] = Biquad(BQ_PEAKING, 5000, s, 0.0, 1.0); clar[2] = Biquad(BQ_HIGHSHELF, 9000, s, 0.0);
         for (auto& L : layers) L.init(s);
         side.assign(8192, 0.f);
@@ -855,29 +997,79 @@ struct VoiceFx {
         mch[0] = Biquad(BQ_HP, 450, s, 0, 0.7); mch[1] = Biquad(BQ_HP, 450, s, 0, 0.7);
         mch[2] = Biquad(BQ_LP, 3400, s, 0, 0.7); mch[3] = Biquad(BQ_LP, 3400, s, 0, 0.7);
         mch[4] = Biquad(BQ_PEAKING, 1400, s, 5.0, 1.0); mch[5] = Biquad(BQ_PEAKING, 700, s, -2.0, 1.2);
+        for (auto& b : color_eq) b = Biquad(BQ_PEAKING, 1000, s, 0, 1.0);
         eq[0] = Biquad(BQ_LOWSHELF, 150, s, 0); eq[1] = Biquad(BQ_PEAKING, 2200, s, 0, 0.8); eq[2] = Biquad(BQ_HIGHSHELF, 7000, s, 0);
         apply();
     }
 
     void apply() {
+        const bool now = !ran;                     // 還沒開始出聲：直接設定；已經在唱：慢慢換過去
+        const int gl = (int)(GLIDE_S * sr);
         tuner.p.card_shift = p.card ? CARD_SHIFT : 0.0;
         if (p.color != color_cur) {
             color_cur = p.color;
             int c = std::max(0, std::min(5, p.color));
             for (int k = 0; k < 5; k++) {
                 const ColorBand& b = COLORS[c][k];
-                color_eq[k] = Biquad(BQ_PEAKING, b.f > 0 ? std::min(b.f, sr * 0.45) : 1000.0, sr, b.g, b.q);
+                color_eq[k].band(b.f > 0 ? std::min(b.f, sr * 0.45) : 0.0, b.g, b.q, now);
             }
         }
-        eq[0].set_gain(p.eq_lo); eq[1].set_gain(p.eq_mid); eq[2].set_gain(p.eq_hi);
-        clar[0].set_gain(-3.0 * p.clarity); clar[1].set_gain(2.5 * p.clarity); clar[2].set_gain(5.0 * p.clarity);
+        eq[0].gain(p.eq_lo, now); eq[1].gain(p.eq_mid, now); eq[2].gain(p.eq_hi, now);
+        clar[0].gain(-3.0 * p.clarity, now); clar[1].gain(2.5 * p.clarity, now); clar[2].gain(5.0 * p.clarity, now);
+        ph_g.set(p.phone ? 1.0 : 0.0, gl, now); pd_g.set(p.phone_dist * 40, gl, now || (ph_g.v <= 0 && !ph_g.moving() && !p.phone)); mch_g.set(p.machine ? 1.0 : 0.0, gl, now);
+        rb_g.set(p.robot_fx, gl, now); el_g.set(p.electro_fx, gl, now); metal.am.set(p.metal, gl, now);
+        th_g.set(p.thick, gl, now); wd_g.set(p.widen, gl, now);
         comp.amount = p.comp;
+        tone.want = std::max(0, std::min(NTONES - 1, p.tone));
+    }
+
+    // 和聲要唱哪個音：照目前判斷的調，在主唱上面三度（回傳離主唱幾個半音；還不知道調就先不疊）
+    double third_above(bool& ok) const {
+        const int k = tuner.the_key();
+        ok = k >= 0 && tuner.voiced;
+        if (!ok) return 4;
+        const int lead = (int)std::lround(tuner.p.mode != M_OFF ? tuner.target : tuner.det + tuner.p.card_shift);
+        bool in[12] = {false};
+        for (int i = 0; i < 7; i++) in[(SCALE_MAJOR[i] + k) % 12] = true;
+        int c = 0;
+        for (int d = 1; d <= 6; d++) if (in[Tuner::pmod(lead + d, 12)] && ++c == (in[Tuner::pmod(lead, 12)] ? 2 : 3)) return d;
+        return 4;
+    }
+
+    // 分身：換聲線（直接換掉主唱）、和聲、合唱（疊上去）。回傳左右寬度有沒有東西
+    bool run_voices(double* y, int n) {
+        const bool on = p.vmix > 0.001 || p.harm_hi > 0.001 || p.harm_lo > 0.001 || p.harm_oct > 0.001 || p.choir > 0.001;
+        if ((int)vm.size() < n) { vm.resize(n); vs.resize(n); }
+        const double f = tuner.f > 0 ? tuner.f * std::pow(2.0, (tuner.cur + tuner.vt) * tuner.wet / 12.0) : 0.0;
+        typedef GrainVoices G;
+        if (on) {
+            G::Set* s = voices.st;
+            s[G::SELF].semi = p.vpitch; s[G::SELF].form = p.vform; s[G::SELF].level = p.vmix; s[G::SELF].glide = 0.02;
+            bool ok; const double up = third_above(ok);
+            const double HL[3] = {ok ? p.harm_hi * 0.95 : 0.0, ok ? p.harm_lo * 0.95 : 0.0, p.harm_oct * 0.9};
+            const double HS[3] = {up, up - 12, -12}, HF[3] = {0.5, -0.8, -1.6}, HD[3] = {9, 14, 6}, HP[3] = {0.55, -0.55, 0.0};
+            for (int i = 0; i < 3; i++) {
+                G::Set& h = s[G::HARM + i];
+                if (ok || i == 2) h.semi = HS[i];
+                h.form = HF[i]; h.delay = HD[i]; h.pan = HP[i]; h.level = HL[i]; h.glide = 0.025; h.unv = 0.25;
+            }
+            static const double CS[6] = {-0.13, 0.11, -0.07, 0.16, -12.0, 12.0}, CF[6] = {-1.3, 1.1, -0.5, 1.8, -2.2, 0.8};
+            static const double CD[6] = {17, 26, 35, 45, 22, 30}, CP[6] = {-0.9, 0.9, 0.55, -0.55, 0.0, 0.3}, CL[6] = {0.62, 0.62, 0.52, 0.46, 0.50, 0.20};
+            for (int i = 0; i < 6; i++) {
+                G::Set& c = s[G::CHOIR + i];
+                c.semi = CS[i]; c.form = CF[i]; c.delay = CD[i]; c.pan = CP[i]; c.glide = 0.05; c.unv = 0.45;
+                c.level = p.choir * CL[i] * (i >= 4 ? p.choir_oct : 1.0);
+            }
+        } else for (auto& x : voices.st) x.level = 0;
+        const bool used = voices.process(y, n, f, vm.data(), vs.data(), on);
+        if (used) for (int i = 0; i < n; i++) y[i] += vm[i];
+        return used;
     }
 
     // 混響參數：rv1_type、rv2_mix …（與 dsp.py 相同）；舊的 verb＝第 1 層「經典」
     bool set_reverb_key(const std::string& k, double v) {
         if (k == "verb") {
-            ReverbLayer& L = layers[0];
+            ReverbSlot& L = layers[0];
             L.set_type(1); L.mix = v; L.size = (0.05 + 0.13 * v) / 0.22; L.bright = 1.0; L.pre_ms = 0; L.width = 1.0; L.lowcut = 0;
             L.update();
             return true;
@@ -885,7 +1077,7 @@ struct VoiceFx {
         if (k.size() < 5 || k[0] != 'r' || k[1] != 'v' || k[3] != '_') return false;
         int i = k[2] - '1';
         if (i < 0 || i >= REVERB_LAYERS) return false;
-        ReverbLayer& L = layers[i];
+        ReverbSlot& L = layers[i];
         std::string f = k.substr(4);
         if (f == "type") L.set_type((int)v);
         else if (f == "mix") L.mix = v;
@@ -906,50 +1098,58 @@ struct VoiceFx {
         int n = (n0 + 3) / 4 * 4;
         if ((int)t1.size() < n) { t1.resize(n); t2.resize(n); }
         double* y = t1.data();
+        ran = true;
+        for (auto& L : layers) L.sync();
         for (int i = 0; i < n; i++) y[i] = i < n0 ? io[i] : 0.0;
         dehum.process(y, n0, p.dehum); // 去電流聲：先把 60 Hz 嗡聲濾掉
         gate.process(y, n0, p.gate);   // 降噪：先把靜音時的細小雜音壓掉
         tuner.process(y, n);
+        const bool vside = run_voices(y, n);   // 換聲線、和聲、合唱（沒開就完全不動）
 
         // 電話音
-        double pt = p.phone ? 1.0 : 0.0;
-        if (pt > 0 || ph_mix > 0.001) {
-            double* z = t2.data();
-            double k = p.phone_dist * 40;
+        if (ph_g.v > 0 || ph_g.moving()) {
             for (int i = 0; i < n; i++) {
+                const double k = pd_g.tick();
                 double v = y[i];
                 for (auto& b : ph) v = b.tick(v);
                 v = ((1 + k) * v) / (1 + k * std::fabs(v));
-                z[i] = v * 1.6;
+                const double r = ph_g.tick();
+                y[i] = y[i] * (1 - r) + v * 1.6 * r;
             }
-            for (int i = 0; i < n; i++) { double r = ph_mix + (pt - ph_mix) * i / n; y[i] = y[i] * (1 - r) + z[i] * r; }
         } else for (auto& b : ph) b.reset();
-        ph_mix = pt;
         // 答錄機
-        double mt = p.machine ? 1.0 : 0.0;
-        if (mt > 0 || m_mix > 0.001) {
-            double* z = t2.data();
-            for (int i = 0; i < n; i++) { double v = y[i]; for (auto& b : mch) v = b.tick(v); z[i] = v * 1.8; }
-            for (int i = 0; i < n; i++) { double r = m_mix + (mt - m_mix) * i / n; y[i] = y[i] * (1 - r) + z[i] * r; }
-        }
-        m_mix = mt;
+        if (mch_g.v > 0 || mch_g.moving()) {
+            for (int i = 0; i < n; i++) {
+                double v = y[i];
+                for (auto& b : mch) v = b.tick(v);
+                const double r = mch_g.tick();
+                y[i] = y[i] * (1 - r) + v * 1.8 * r;
+            }
+        } else for (auto& b : mch) b.reset();
+        vinyl.process(y, n, p.vinyl, p.vinyl_wow, p.vinyl_noise);
         // 聲卡變音音色
+        if (vside && p.card) { vs_eq[0].run(vs.data(), n); vs_eq[1].run(vs.data(), n); }
+        else { vs_eq[0].reset(); vs_eq[1].reset(); }
         if (p.card) { card_eq[0].run(y, n); card_eq[1].run(y, n); }
         else { card_eq[0].reset(); card_eq[1].reset(); }
         bool has_t = tuner.voiced && tuner.p.mode != M_OFF;
         // 機器人聲：環形調變（55 Hz）
-        if (p.robot_fx > 0.001) {
-            double a = 0.7 * p.robot_fx, inc = 2 * PI * 55.0 / sr;
+        if (rb_g.v > 0.001 || rb_g.moving()) {
+            const double inc = 2 * PI * 55.0 / sr;
             for (int i = 0; i < n; i++) {
+                const double a = 0.7 * rb_g.tick();
                 ring_ph += inc;
                 if (ring_ph > 2 * PI) ring_ph -= 2 * PI;
                 y[i] = y[i] * (1 - a) + y[i] * std::sin(ring_ph) * a * 1.6;
             }
         }
         metal.process(y, n, p.metal, has_t, tuner.target);
-        if (p.electro_fx > 0.001) electro.process(y, n, p.electro_fx);
+        if (el_g.v > 0.001 || el_g.moving()) { if (!el_on) electro.start(); el_on = true; electro.process(y, n, el_g); }
+        else el_on = false;
         for (auto& b : color_eq) b.run(y, n);
         for (auto& b : eq) b.run(y, n);
+        tone.process(y, n);
+        warm.process(y, n, p.warm);
         for (auto& b : clar) b.run(y, n);
         deesser.process(y, n, p.deess);
         comp.process(y, n);
@@ -958,12 +1158,16 @@ struct VoiceFx {
         if ((int)side.size() < n) side.resize(n);
         std::fill(side.begin(), side.begin() + n, 0.f);
         {
-            double th = p.thick, wd = p.widen;
             for (int i = 0; i < n; i++) {
+                const double th = th_g.tick(), wd = wd_g.tick();
                 double m, sd;
                 doubler.tick(y[i], th, wd, m, sd);
                 if (th > 0.001 || wd > 0.001) { y[i] += m; side[i] = (float)sd; }
             }
+        }
+        if (vside) {                       // 和聲、合唱的左右寬度（只有耳機聽得到），大小跟著主唱的壓縮／響度走
+            const double g = std::pow(10.0, (comp.gain_db + leveler.gdb) / 20) * (1.0 + 0.4 * comp.amount) * 0.8;
+            for (int i = 0; i < n; i++) side[i] += (float)(vs[i] * g);
         }
         // 混響：每一層各自加上去（中間＝直播聽得到；兩側＝耳機的立體寬度）
         // rv_wet／rv_side 另外記下混響的部分，讓耳機可以單獨把混響調小（直播不變）
@@ -986,6 +1190,7 @@ struct VoiceFx {
                 rv_wet[i] = (float)m; rv_side[i] = (float)rs;
             }
         }
+        for (auto& L : layers) L.rest();
         for (int i = 0; i < n0; i++) io[i] = (float)std::max(-1.0, std::min(1.0, y[i]));
     }
 };

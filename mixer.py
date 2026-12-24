@@ -179,7 +179,7 @@ class MixerPage(tk.Frame):
     def _title(self, text, note):
         label(self.editor, text, 11, CYAN, True).pack(anchor="w")
         if note:
-            label(self.editor, note, 9, SUB, wraplength=560, justify="left").pack(anchor="w", pady=(2, 0))
+            label(self.editor, note, 9, SUB, wraplength=520, justify="left").pack(anchor="w", pady=(2, 0))
 
     def open_editor(self, kind, idx=None):
         a = self.app
@@ -193,8 +193,8 @@ class MixerPage(tk.Frame):
             if p is None:
                 self._title("效果細調", "現在沒有開效果。先點一個效果，這裡就會出現它的旋鈕：")
                 row = tk.Frame(ed, bg=EDIT_BG); row.pack(anchor="w", pady=8)
-                for k, txt in a.preset_names.items():
-                    small_button(row, txt, lambda kk=k: (a.preset(kk), self.open_editor("fx"))).pack(side="left", padx=2)
+                for n, (k, txt) in enumerate(a.preset_names.items()):
+                    small_button(row, txt, lambda kk=k: (a.preset(kk), self.open_editor("fx"))).grid(row=n // 4, column=n % 4, sticky="ew", padx=2, pady=2)
             else:
                 self._title("效果細調　" + a.preset_names[p], "只影響「%s」，會自動記住，切到別的效果再切回來還在。" % a.preset_names[p])
                 if p in ("electro", "sing"):
@@ -225,29 +225,37 @@ class MixerPage(tk.Frame):
             else:
                 d = a.reverb_type_defaults(v["type"].get())
                 cbk = lambda: a.apply_live()
+                echo = v["type"].get() == "回音"             # 回音：同樣的旋鈕，名字換成看得懂的
                 self._knob_grid(ed, [
                     ("mix", v["mix"], 0, 100, "深度", "{:.0f}%", 30, 1, cbk),
-                    ("size", v["size"], 0, 100, "殘響長度", "{:.0f}%", d["size"], 1, cbk),
+                    ("size", v["size"], 0, 100, "重複幾次" if echo else "殘響長度", "{:.0f}%", d["size"], 1, cbk),
                     ("bright", v["bright"], 0, 100, "明亮度", "{:.0f}%", d["bright"], 1, cbk),
-                    ("pre", v["pre"], 0, 100, "預延遲", "{:.0f} ms", d["pre"], 1, cbk),
-                    ("width", v["width"], 0, 100, "立體寬度", "{:.0f}%", d["width"], 1, cbk),
+                    ("pre", v["pre"], 0, 100, "隔多久" if echo else "預延遲", (lambda x: "%.0f ms" % (x * 5)) if echo else "{:.0f} ms", d["pre"], 1, cbk),
+                    ("width", v["width"], 0, 100, "左右跳" if echo else "立體寬度", "{:.0f}%", d["width"], 1, cbk),
                     ("lowcut", v["lowcut"], 0, 800, "低頻清除", lambda x: "關" if x < 20 else "{:.0f} Hz".format(x), d["lowcut"], 10, cbk),
-                ], cols=6)
+                ])
                 label(ed, "立體寬度只有耳機聽得出來（直播 App 通常是單聲道）。", 8, SUB).pack(anchor="w", pady=(6, 0))
                 small_button(ed, "↺ 恢復這個類型的預設", lambda: (a.on_reverb_type(i), self.open_editor("rv", i))).pack(anchor="w", pady=(8, 0))
         elif kind == "polish":
             self._title("人聲質感", ("現在調的是「無效果」自己的一組。" if a.active_preset is None else "現在調的是效果共用的一組（無效果另外一組）。") + "都是 0＝不改變原本的聲音。降噪所有效果共用。")
             cbk = lambda: a.apply_live()
+            row = tk.Frame(ed, bg=EDIT_BG); row.pack(anchor="w", pady=(8, 0))
+            label(row, "音色：", 9).pack(side="left")
+            cb = ttk.Combobox(row, textvariable=a.tone, values=a.tone_names, state="readonly" if a.active_preset else "disabled", width=8)
+            cb.pack(side="left")
+            cb.bind("<<ComboboxSelected>>", lambda e: a.apply())
+            label(row, "整體聲音的個性，疊在變聲後面（變聲不會動到）；無效果時不作用", 8, SUB).pack(side="left", padx=(8, 0))
             self._knob_grid(ed, [
                 ("loud", a.polish["loud"], 0, 100, "響度", "{:.0f}%", 0, 1, cbk),
                 ("clarity", a.polish["clarity"], 0, 100, "清晰度", "{:.0f}%", 0, 1, cbk),
                 ("thick", a.polish["thick"], 0, 100, "厚度", "{:.0f}%", 0, 1, cbk),
                 ("widen", a.polish["widen"], 0, 100, "加寬（耳機）", "{:.0f}%", 0, 1, cbk),
+                ("warm", a.polish["warm"], 0, 100, "溫暖", "{:.0f}%", 0, 1, cbk),
                 ("deess", a.deess, 0, 100, "去齒音", "{:.0f}%", 40, 1, cbk),
                 ("gate", a.gate, 0, 100, "降噪", "{:.0f}%", 0, 1, cbk),
             ])
-            label(ed, "響度＝自動把音量穩住　清晰度＝去悶＋空氣感　厚度＝更飽滿　加寬＝左右變寬（耳機）　去齒音＝壓住嘶嘶聲",
-                  8, SUB, wraplength=560, justify="left").pack(anchor="w", pady=(6, 0))
+            label(ed, "響度＝自動把音量穩住　清晰度＝去悶＋空氣感　厚度＝更飽滿　加寬＝左右變寬（耳機）　溫暖＝厚一點、有一點磁性　去齒音＝壓住嘶嘶聲",
+                  8, SUB, wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
             small_button(ed, "✨ 一鍵 CD 質感", a.apply_cd_template, size=9).pack(anchor="w", pady=(10, 0))
         self.refresh()
 

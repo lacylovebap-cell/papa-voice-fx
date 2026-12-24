@@ -43,6 +43,34 @@ for name in app.PRESETS:
     check(f"再按 {app.PRESET_NAMES[name]}：關閉", a.active_preset is None and fx.params["mode"] == "off"
           and not fx.params["phone"] and not fx.params["machine"] and fx.params["card"] is True)
 
+# 新效果（12/25）：和聲、合唱、男聲、娃娃音、老唱片
+NEWP = ("harm_hi", "harm_lo", "harm_oct", "choir", "choir_oct", "vmix", "vform", "vpitch", "vinyl")
+def newp():
+    return {k: float(fx.params.get(k, 0)) for k in NEWP if float(fx.params.get(k, 0)) != 0}
+want = {"harmony": dict(harm_hi=.5, harm_lo=.4), "choir": dict(choir=.65, choir_oct=.45), "male": dict(vmix=1., vform=-4.5, vpitch=-12.),
+        "doll": dict(vmix=1., vform=4.), "vinyl": dict(vinyl=1.)}
+for name in ("talk", "sing", "electro", "phone", "machine", "robot"):
+    a.preset(name)
+    check("%s：跟以前一樣，沒有混到新效果，調還是聽歌聲" % app.PRESET_NAMES[name], newp() == {} and fx.params["key_src"] == 0, str(newp()))
+for name, w in want.items():
+    a.preset(name)
+    got = newp()
+    check("%s：只開自己那幾樣" % app.PRESET_NAMES[name], set(got) == set(w) and all(abs(got[k] - w[k]) < 1e-9 for k in w), str(got))
+    check("%s：%s" % (app.PRESET_NAMES[name], "聽伴奏判斷調" if name in ("harmony", "choir") else "不用判斷調"),
+          fx.params["key_src"] == (1 if name in ("harmony", "choir") else 0))
+    check("%s：按下去有一句說明" % app.PRESET_NAMES[name], app.FX_TIPS[name][:4] in a.msg.cget("text"), a.msg.cget("text")[:30])
+a.clear_fx()
+check("無效果：新效果全部關掉", newp() == {} and fx.params["key_src"] == 0)
+a.preset("harmony"); a.fxv["harm_key"].set(9); a.apply()
+check("和聲：可以自己指定歌的調（降 A 大調）", fx.params["key_src"] == 10, str(fx.params["key_src"]))
+a.fxv["harm_key"].set(0); a.apply(); a.clear_fx()
+pos = [(int(b.grid_info()["row"]), int(b.grid_info()["column"])) for b in [a.btn_none] + list(a.preset_btns.values())]
+check("效果按鈕：剛好兩排、一排 6 個", sorted(pos) == [(r, c) for r in range(2) for c in range(6)], str(pos))
+check("每個效果都有說明，快捷鍵沒有重複", set(app.FX_TIPS) == set(app.PRESET_NAMES) == set(app.PRESETS) and len(set(app.HOTKEYS.values())) == len(app.HOTKEYS)
+      and not {"0", "6"} & set(app.HOTKEYS.values()))
+check("每個效果的細調旋鈕都存在", all(k in app.PARAM_SPEC for ks in app.EDIT_KEYS.values() for k in ks) and set(app.EDIT_KEYS) >= set(app.PRESETS) - {"talk"},
+      str(set(app.PRESETS) - set(app.EDIT_KEYS)))
+
 a.preset("electro")
 check("電音：開啟電音模式", fx.params["mode"] == "electro")
 a.preset("phone")
@@ -227,10 +255,10 @@ check("一鍵 CD 質感：響度、清晰度、厚度、加寬、避讓打開", 
       and fx.params["thick"] == 0.25 and fx.params["widen"] == 0.6 and fx.params["duck"] == 0.3)
 check("一鍵 CD 質感：效果和變聲不變", a.active_preset == "talk" and a.card.get() == card1)
 # 一鍵（小按鈕）
-check("一鍵有 10 種風格（CD、古風、說唱、甜歌…）", len(a.style_btns) == 10 and all(k in a.style_btns for k in ("CD", "古風", "說唱", "甜歌", "流行", "抒情", "悲傷")))
+check("一鍵有 15 種風格（CD、古風、說唱、甜歌、KTV、演唱會…）", len(a.style_btns) == 15 and all(k in a.style_btns for k in app.ONE_CLICK_NEW89) and all(k in a.style_btns for k in ("CD", "古風", "說唱", "甜歌", "流行", "抒情", "悲傷")))
 a.apply_style("古風")
-check("一鍵古風：混響 A＝大廳 25%、C＝教堂", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1
-      and abs(fx.params["rv1_mix"] - 0.25) < 1e-6 and fx.params["rv3_type"] == app.REVERB_NAMES.index("教堂") + 1)
+check("一鍵古風：混響 A＝大廳 21.25%（以前的 25%×85%，直接固定）、C＝教堂", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1
+      and abs(fx.params["rv1_mix"] - 0.25 * 0.85) < 1e-6 and abs(fx.params["rv2_mix"] - 0.10 * 0.85) < 1e-6 and abs(fx.params["rv3_mix"] - 0.03 * 0.85) < 1e-6 and fx.params["rv3_type"] == app.REVERB_NAMES.index("教堂") + 1)
 check("一鍵古風：人聲質感也換了、效果和變聲不動", fx.params["widen"] == 0.7 and a.active_preset == "talk" and a.card.get() == card1)
 a.apply_style("說唱")
 check("一鍵說唱：只留一點房間、B／C 關掉", fx.params["rv1_type"] == app.REVERB_NAMES.index("房間") + 1
@@ -247,12 +275,19 @@ a.polish["loud"].set(35); a.apply(); a.reset_polish()
 check("↺ 歸零：無效果那組人聲質感歸零", fx.params["loud"] == 0)
 a.preset("talk")
 check("無效果時按的風格：切到說話就聽得到", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1 and fx.params["loud"] == 0.4)
+check("一鍵悲傷：混響也固定成以前的 85%", abs(fx.params["rv1_mix"] - 0.25 * 0.85) < 1e-6 and abs(fx.params["rv2_mix"] - 0.10 * 0.85) < 1e-6)
 # 更多／自己選按鈕
 check("新的「破碎感」「御姐說唱」先放在更多裡（不在按鈕上）", "破碎感" in app.ONE_CLICK and "御姐說唱" in app.ONE_CLICK
       and "破碎感" not in a.style_btns and "御姐說唱" not in a.style_btns)
+mine = ["CD", "流行", "甜歌", "抒情", "悲傷", "破碎感", "御姐說唱", "爵士", "古風", "搖滾"]     # 更新前自己選的 10 個
+a.set_style_visible(mine); a.oc_new89.set(False); a._add_new_styles()
+check("更新到這版：自己選的 10 個一鍵都還在、順序不變，新的接在後面", a.style_visible() == mine + app.ONE_CLICK_NEW89, str(a.style_visible()))
+a.set_style_visible([k for k in a.style_visible() if k != "KTV"]); a._add_new_styles()
+check("新的一鍵拿下來之後不會自己跑回來", "KTV" not in a.style_visible())
+a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 a.swap_style("爵士", "破碎感"); a.swap_style("搖滾", "御姐說唱"); root.update()
 check("把爵士、搖滾換成破碎感、御姐說唱", "破碎感" in a.style_btns and "御姐說唱" in a.style_btns
-      and "爵士" not in a.style_btns and len(a.style_btns) == 10)
+      and "爵士" not in a.style_btns and len(a.style_btns) == 15)
 check("換過的按鈕會記住", "破碎感" in json.loads(a.oc_visible_var.get()))
 g0 = float(a.gate.get())
 a.apply_style("破碎感")
@@ -264,20 +299,45 @@ dlg = a.style_choose_dialog(); root.update()
 check("可以打開「選擇要顯示的按鈕」", dlg.winfo_exists()); dlg.destroy()
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 check("恢復預設的按鈕", list(a.style_btns) == app.ONE_CLICK_DEFAULT)
-# 一鍵區：一排 5 個、兩排；不放空白格（存自己的在「更多 ▾」）
+# 一鍵區：一排 5 個、三排；不放空白格（存自己的在「更多 ▾」）
 cols = {int(b.grid_info()["column"]) for b in a.style_btns.values()}
 rows = {int(b.grid_info()["row"]) for b in a.style_btns.values()}
-check("一鍵一排 5 個、兩排（10 個按鈕，沒有空白格）", cols == {0, 1, 2, 3, 4} and rows == {0, 1} and len(a.style_blanks) == 0,
+check("一鍵一排 5 個、三排（15 個按鈕，沒有空白格）", cols == {0, 1, 2, 3, 4} and rows == {0, 1, 2} and len(a.style_blanks) == 0,
       "cols=%s rows=%s 空白=%d" % (sorted(cols), sorted(rows), len(a.style_blanks)))
 a.apply_style("御姐說唱")
-check("御姐說唱：混響拉回 5%（房間）", abs(fx.params["rv1_mix"] - 0.05) < 1e-6 and fx.params["rv1_type"] == app.REVERB_NAMES.index("房間") + 1)
+check("御姐說唱：短回音＋一點房間，御姐音色、溫暖打開", fx.params["rv1_type"] == app.REVERB_NAMES.index("回音") + 1 and abs(fx.params["rv1_mix"] - 0.14) < 1e-6
+      and fx.params["rv2_type"] == app.REVERB_NAMES.index("房間") + 1 and fx.params["tone"] == app.TONE_NAMES.index("御姐") and abs(fx.params["warm"] - 0.45) < 1e-9)
+check("鎖那一行看得到現在的音色", "音色 御姐" in a.btn_locks.cget("text") if hasattr(a, "btn_locks") else False, a.btn_locks.cget("text"))
+a.apply_style("說唱")
+check("換成別的一鍵：音色回到原本、溫暖關掉（不會留著上一個的）", fx.params["tone"] == 0 and fx.params["warm"] == 0 and "音色" not in a.btn_locks.cget("text"))
+a.undo_style()
+check("↶ 復原：音色、溫暖也一起回來", fx.params["tone"] == app.TONE_NAMES.index("御姐") and abs(fx.params["warm"] - 0.45) < 1e-9)
+a.clear_fx()
+check("無效果：不加音色、不加溫暖（只有變聲）", fx.params["tone"] == 0 and fx.params["warm"] == 0)
+a.preset("talk")
+check("按回說話：音色還在", fx.params["tone"] == app.TONE_NAMES.index("御姐"))
+a.reset_polish()
+check("↺ 歸零：音色、溫暖也歸零", fx.params["tone"] == 0 and fx.params["warm"] == 0 and a.tone.get() == "原本")
+# 每個一鍵都按一次：名字、混響類型、音色都對得上，沒有打錯字
+bad = []
+for k, st in app.ONE_CLICK.items():
+    a.apply_style(k)
+    for i, (t, mix, _over) in enumerate(st["rv"]):
+        if fx.params["rv%d_type" % (i + 1)] != app.REVERB_NAMES.index(t) + 1 or abs(fx.params["rv%d_mix" % (i + 1)] - mix / 100) > 1e-6:
+            bad.append((k, "混響 " + t))
+    if fx.params["tone"] != app.TONE_NAMES.index(st.get("tone", "原本")) or any(abs(fx.params[p] - st["polish"].get(p, 0) / 100) > 1e-6 for p in ("loud", "warm", "widen")):
+        bad.append((k, "質感"))
+    if app.name_width(k) > app.CUSTOM_NAME_MAX:
+        bad.append((k, "名字太長"))
+check("全部 %d 個一鍵：混響、音色、質感都正確送出" % len(app.ONE_CLICK), not bad and len(app.ONE_CLICK) == 19, str(bad))
+a.apply_style("御姐說唱")
 # 自己調好 → 按空白格取名字 → 變成自己的一鍵
 a.rv[0]["type"].set("人聲板"); a.rv[0]["mix"].set(33); a.rv[0]["size"].set(61); a.rv[1]["mix"].set(7)
 a.polish["loud"].set(42); a.deess.set(37); a.apply()
 check("名字太長不行", a.save_custom_style("怕怕專屬一號") is not None)
 check("名字不能跟內建的一樣", a.save_custom_style("流行") is not None)
-check("存成自己的一鍵（排到第三排）", a.save_custom_style("怕怕一") is None and "怕怕一" in a.style_btns and len(a.style_btns) == 11
-      and int(a.style_btns["怕怕一"].grid_info()["row"]) == 2)
+check("存成自己的一鍵（排到第四排）", a.save_custom_style("怕怕一") is None and "怕怕一" in a.style_btns and len(a.style_btns) == 16
+      and int(a.style_btns["怕怕一"].grid_info()["row"]) == 3)
 check("自己的一鍵會記住（存在設定裡）", "怕怕一" in json.loads(a.oc_custom_var.get()) and "怕怕一" in json.loads(a.oc_visible_var.get()))
 a.apply_style("CD")
 check("按別的一鍵會換掉", a.rv[0]["type"].get() == "CD 絲滑板式")
@@ -290,10 +350,36 @@ a.polish["loud"].set(55); a.apply(); a.overwrite_custom_style("說唱一")
 a.polish["loud"].set(10); a.apply(); a.apply_style("說唱一")
 check("用目前的設定覆蓋", fx.params["loud"] == 0.55)
 a.clear_style_slot("搖滾"); root.update()
-check("內建的按鈕可以拿下來（還在更多裡）", "搖滾" not in a.style_btns and len(a.style_btns) == 10 and "搖滾" in a.all_styles())
+check("內建的按鈕可以拿下來（還在更多裡）", "搖滾" not in a.style_btns and len(a.style_btns) == 15 and "搖滾" in a.all_styles())
 a.delete_custom_style("說唱一"); root.update()
-check("刪掉自己的一鍵：按鈕不見", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_btns) == 9)
+check("刪掉自己的一鍵：按鈕不見", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_btns) == 14)
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
+# 按任何效果、一鍵：說明都只有一行，視窗高度不會跳來跳去
+def _h():
+    root.update_idletasks(); return a.wrap.winfo_reqheight()
+a.preset("talk") if a.active_preset != "talk" else None
+a.apply_style("CD"); h0 = _h(); jump = []
+for k in app.ONE_CLICK:
+    a.apply_style(k); jump += [k] if _h() != h0 else []
+for k in list(app.PRESETS) + ["talk"]:
+    a.preset(k) if a.active_preset != k else None
+    jump += [k] if _h() != h0 else []
+a.clear_fx(); jump += ["無效果"] if _h() != h0 else []
+a.preset("talk"); a.apply_style("CD")
+check("按任何效果、一鍵：視窗高度不會跳", not jump, "基準 %d px、會跳的：%s" % (h0, jump))
+# 細調頁：每一頁的東西都沒有超出右邊
+wide = []
+a.nb.select(a.nb.index("end") - 1); root.update()
+for p_ in list(app.PRESETS) + [None]:
+    a.clear_fx() if p_ is None else (a.preset(p_) if a.active_preset != p_ else None)
+    a.mixer.open_editor("fx"); root.update_idletasks()
+    wide += [(p_, c.winfo_reqwidth()) for c in a.mixer.editor.winfo_children() if c.winfo_reqwidth() > 530]
+a.preset("talk")
+for sec in (("rv", 0), ("polish", None)):
+    a.mixer.open_editor(*sec); root.update_idletasks()
+    wide += [(sec, c.winfo_reqwidth()) for c in a.mixer.editor.winfo_children() if c.winfo_reqwidth() > 530]
+check("細調頁：旋鈕和說明都沒有被切掉", not wide, str(wide))
+a.nb.select(0); root.update()
 # 精簡版面：寬度、收起來的區塊、只在需要時出現的東西
 a.wrap.update_idletasks()
 check("精簡版：整個畫面很小（寬 ≤ 660、高 ≤ 480）", a.wrap.winfo_reqwidth() <= 660 and a.wrap.winfo_reqheight() <= 480,
