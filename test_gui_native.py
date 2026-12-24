@@ -1,4 +1,5 @@
 """畫面＋C++ 底層引擎：真的開始處理（空裝置＋測試音），確認畫面上的波形、音高、延遲都有更新。"""
+import os
 import sys
 import time
 import tkinter as tk
@@ -79,6 +80,22 @@ check("開兩層混響後仍正常運作", a.eng.running and a.wave_mon.hist[-1]
 a.play("wet")
 a.toggle()   # 停止
 check("按停止後停止", not a.eng.running)
+check("錄好的段落用 16 位元存（記憶體只要一半）", all(type(t["wet"]).__name__ == "Stem" and t["wet"].q.dtype.name == "int16" for t in a.takes))
+check("還沒存的段落會被記住（關掉前會問）", len(a.unsaved_takes()) == 2)
+import tempfile as _tf
+_d = _tf.mkdtemp()
+a._write_take(a.takes[0], _d, "test")
+check("存檔：檔名用那一段自己的編號、存完就不算沒存", any("第%d段" % a.takes[0]["no"] in f for f in os.listdir(_d)) and len(a.unsaved_takes()) == 1,
+      str(os.listdir(_d)))
+import app as _app
+_old = _app.TAKE_RAM_MB
+_app.TAKE_RAM_MB = 0.0000001
+a._limit_take_ram()
+check("記憶體太多時，舊的段落搬到暫存資料夾，還是聽得到", a.takes[0]["wet"].q is None and os.path.exists(a.takes[0]["wet"].path)
+      and len(a.take_mix(a.takes[0])) == len(a.takes[0]["wet"]))
+_app.TAKE_RAM_MB = _old
+for t in a.takes:
+    t["saved"] = True
 a.on_close()
 print("\n全部通過" if not fails else "\n%d 項失敗" % fails)
 sys.exit(1 if fails else 0)

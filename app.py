@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 import updater
+from takes import TAKE_RAM_MB, Stem, stem, clean_take_tmp
 from mini import MiniWindow
 
 import os as _os
@@ -216,7 +217,13 @@ def write_wav(path, data):
 
 def log_error(text):
     try:
-        with open(os.path.join(data_dir(), "error.log"), "a", encoding="utf8") as f:
+        p = os.path.join(data_dir(), "error.log")
+        try:
+            if os.path.getsize(p) > 1_000_000:          # 太大就換新的一份（舊的留一份），不會越寫越大
+                os.replace(p, p + ".old")
+        except OSError:
+            pass
+        with open(p, "a", encoding="utf8") as f:
             f.write("[%s]\n%s\n" % (datetime.datetime.now().isoformat(timespec="seconds"), text))
     except Exception:
         pass
@@ -275,23 +282,41 @@ class App:
             self.msg.config(text="🎧 新版：唱歌當下、回放、存檔三個一樣大聲了。耳機先調回 100%；想全部一起大聲就拉「🔊 總音量」，只是耳機太小聲請調 Windows 音量或耳機旋鈕。",
                             fg=C_YELLOW)
         self.root.after(4000, lambda: self.check_update(silent=True))   # 打開後自動看一次有沒有新版
+        self.root.after(1500, clean_take_tmp)          # 以前沒正常關掉留下的暫存錄音，清掉
 
     # ------------------------------------------------------------ 設定
     def load_settings(self):
-        try:
-            with open(os.path.join(data_dir(), "settings.json"), encoding="utf8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
+        # 設定檔壞掉（例如存到一半電腦當掉）就用上一份好的備份，不會整個變回新手設定
+        p = os.path.join(data_dir(), "settings.json")
+        for f in (p, p + ".bak"):
+            try:
+                with open(f, encoding="utf8") as fh:
+                    d = json.load(fh)
+                if isinstance(d, dict) and d:
+                    return d
+            except Exception:
+                pass
+        return {}
 
     def save_settings(self):
         self._save_job = None
         s = {k: v.get() for k, v in self.vars.items()}
+        p = os.path.join(data_dir(), "settings.json")
         try:
-            with open(os.path.join(data_dir(), "settings.json"), "w", encoding="utf8") as f:
+            # 先寫到暫存檔、寫完整了才換上去（存到一半當機也不會把設定弄壞）；換之前把上一份留成備份
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf8") as f:
                 json.dump(s, f, ensure_ascii=False, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(p):
+                try:
+                    os.replace(p, p + ".bak")
+                except OSError:
+                    pass
+            os.replace(tmp, p)
         except Exception:
-            pass
+            log_error(traceback.format_exc())
 
     def schedule_save(self):
         if self._save_job is None:
@@ -343,6 +368,7 @@ class App:
         self.vc_amt = self.var("vc_amt", 100, D)                # 去人聲強度
         self.vc_pan = self.var("vc_pan", 0, D)                  # 原唱位置：-100 左～0 中間～+100 右
         self.mon_excl = self.var("mon_excl", 0, tk.IntVar)     # 🎧 耳機獨佔（最低延遲；其他程式不能用這個耳機孔）
+        self.in_excl = self.var("in_excl", 0, tk.IntVar)       # 🎤 麥克風獨佔（再少一點延遲；其他程式不能直接用這支麥克風）
         # 專屬模式：開機自動開「變聲」並防誤關（怕怕專用）。舊版使用者（已有設定檔）自動沿用專屬模式。
         self.personal = self.var("personal", 1 if (self.settings and "personal" not in self.settings) else 0, tk.IntVar)
         self.card = self.var("card_general", 0, tk.IntVar, remember=not self.personal.get())
@@ -574,7 +600,7 @@ class App:
         self.button(bgmrow, "↺", lambda: (self.bgm_trim.set(0), self.on_trim()), size=8).pack(side="left", padx=(0, 12))
         self.label(bgmrow, "🎚 避讓", 9, C_TXT, True).pack(side="left")
         self.lock_scales["duck"] = ttk.Scale(bgmrow, from_=0, to=100, variable=self.polish["duck"], orient="horizontal", length=100,
-                                             command=lambda v: self.apply())
+                                             command=lambda v: self.apply_live())
         self.lock_scales["duck"].pack(side="left", padx=(4, 2))
         vl = self.label(bgmrow, "", 8, C_SUB, width=5)
         vl.pack(side="left")
@@ -587,14 +613,14 @@ class App:
         mr.grid(row=8, column=1, columnspan=4, sticky="w", pady=(6, 0))
         self.label(mr, "🔊 總音量", 9, C_YELLOW, True).pack(side="left")
         ttk.Scale(mr, from_=50, to=300, variable=self.g_master, orient="horizontal", length=160,
-                  command=lambda v: self.apply()).pack(side="left", padx=(6, 2))
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(6, 2))
         vl = self.label(mr, "", 8, C_SUB, width=5)
         vl.pack(side="left")
         self.g_master._fmt = (vl, "{:.0f}%")
         self.button(mr, "↺", lambda: (self.g_master.set(100), self.apply()), size=8).pack(side="left", padx=(0, 8))
         self.label(mr, "🎧 耳機伴奏", 9, C_GREEN, True).pack(side="left", padx=(6, 0))
         ttk.Scale(mr, from_=50, to=300, variable=self.g_monbgm, orient="horizontal", length=120,
-                  command=lambda v: self.apply()).pack(side="left", padx=(6, 2))
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(6, 2))
         vl = self.label(mr, "", 8, C_SUB, width=5)
         vl.pack(side="left")
         self.g_monbgm._fmt = (vl, "{:.0f}%")
@@ -604,27 +630,31 @@ class App:
         self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
         self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
         ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=140,
-                  command=lambda v: self.apply()).pack(side="left", padx=(4, 2))
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(4, 2))
         self.label(lr, "最穩", 8, C_SUB).pack(side="left")
         self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8).pack(side="left", padx=(4, 0))
-        self.lbl_monlat = self.label(lr, "", 9, C_YELLOW, True)
-        self.lbl_monlat.pack(side="left", padx=(10, 0))
-        tk.Checkbutton(lr, text="🎧 獨佔（最低延遲）", variable=self.mon_excl, command=self.on_mon_excl,
+        # 勾選框放在數字前面：右邊的延遲數字長短會變，勾選框才不會跟著跑來跑去
+        tk.Checkbutton(lr, text="🎧 耳機獨佔", variable=self.mon_excl, command=self.on_mon_excl,
                        bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
                        font=(FONT, 8), bd=0).pack(side="left", padx=(10, 0))
+        tk.Checkbutton(lr, text="🎤 麥克風獨佔", variable=self.in_excl, command=self.on_in_excl,
+                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
+                       font=(FONT, 8), bd=0).pack(side="left", padx=(6, 0))
+        self.lbl_monlat = self.label(lr, "", 9, C_YELLOW, True)
+        self.lbl_monlat.pack(side="left", padx=(10, 0))
         # 🎤 去人聲細調：強度、原唱位置、自動找、位置偵測
         vr = tk.Frame(box, bg=C_CARD)
         vr.grid(row=11, column=1, columnspan=4, sticky="w", pady=(4, 0))
         self.label(vr, "🎤 去人聲", 9, C_YELLOW, True).pack(side="left")
         self.label(vr, "強度", 8, C_SUB).pack(side="left", padx=(6, 0))
         ttk.Scale(vr, from_=0, to=100, variable=self.vc_amt, orient="horizontal", length=90,
-                  command=lambda v: self.apply()).pack(side="left", padx=(2, 2))
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(2, 2))
         vl = self.label(vr, "", 8, C_SUB, width=5)
         vl.pack(side="left")
         self.vc_amt._fmt = (vl, "{:.0f}%")
         self.label(vr, "原唱在　左", 8, C_SUB).pack(side="left", padx=(6, 0))
         ttk.Scale(vr, from_=-100, to=100, variable=self.vc_pan, orient="horizontal", length=110,
-                  command=lambda v: self.apply()).pack(side="left", padx=(2, 2))
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(2, 2))
         self.label(vr, "右", 8, C_SUB).pack(side="left")
         self.button(vr, "置中", lambda: (self.vc_pan.set(0), self.apply()), size=8).pack(side="left", padx=(4, 0))
         self.button(vr, "🎯 自動找", self.auto_vocal_pos, size=8).pack(side="left", padx=(4, 0))
@@ -632,7 +662,7 @@ class App:
         self.lbl_vpos.pack(side="left", padx=(8, 0))
         self.label(mr, "🎧 耳機混響", 9, C_GREEN, True).pack(side="left", padx=(10, 0))
         ttk.Scale(mr, from_=0, to=100, variable=self.g_monrv, orient="horizontal", length=100,
-                  command=lambda v: self.apply()).pack(side="left", padx=(6, 2))
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(6, 2))
         vl = self.label(mr, "", 8, C_SUB, width=5)
         vl.pack(side="left")
         self.g_monrv._fmt = (vl, "{:.0f}%")
@@ -837,7 +867,7 @@ class App:
         cb.grid(row=r, column=1, sticky="we", padx=6)
         cb.bind("<<ComboboxSelected>>", lambda e: self.on_device_change())
         ttk.Scale(box, from_=0, to=gmax, variable=gain_var, orient="horizontal", length=110,
-                  command=lambda v: self.apply()).grid(row=r, column=2, padx=4)
+                  command=lambda v: self.apply_live()).grid(row=r, column=2, padx=4)
         val = self.label(box, "", 8, C_SUB, width=5)
         val.grid(row=r, column=3)
         gain_var._fmt = (val, "{:.0f}%")
@@ -849,7 +879,7 @@ class App:
     def _slider(self, parent, r, text, var, lo, hi, fmt):
         self.label(parent, text, 9).grid(row=r, column=0, sticky="w", pady=2)
         ttk.Scale(parent, from_=lo, to=hi, variable=var, orient="horizontal", length=200,
-                  command=lambda v: self.apply()).grid(row=r, column=1, padx=6)
+                  command=lambda v: self.apply_live()).grid(row=r, column=1, padx=6)
         val = self.label(parent, "", 9, C_SUB, width=7)
         val.grid(row=r, column=2)
         var._fmt = (val, fmt)
@@ -902,11 +932,12 @@ class App:
     def on_device_change(self):
         self.schedule_save()
         if self.eng.running:
-            self.eng.stop()
-            self.start_engine(self.ultra.get())
+            self.restart_engine()
 
     def toggle(self):
         if self.eng.running:
+            if self.eng.recording:
+                self.toggle_rec()                 # 錄音中按停止：已錄的先放進清單，不會不見
             self.eng.stop()
             self.btn_start.config(text="▶ 開始")
             self.msg.config(text="已停止。")
@@ -930,6 +961,7 @@ class App:
                 self.block_now = 128 if NATIVE else 256
             if hasattr(self.eng, "set_engine"):
                 self.eng.set_engine("mon_excl", 1.0 if self.mon_excl.get() else 0.0)
+                self.eng.set_engine("in_excl", 1.0 if self.in_excl.get() else 0.0)
             self.eng.start(in_dev, mon_dev, out_dev, block=self.block_now, low_latency=bool(ultra),
                            backing=None if bgm in ("", NONE) else bgm, ultra=bool(ultra))
         except Exception as e:
@@ -1011,12 +1043,12 @@ class App:
         for v in self.vars.values():
             fm = getattr(v, "_fmt", None)
             if fm:
-                fm[0].config(text=fm[1].format(v.get()))
+                self._set_text(fm[0], fm[1].format(v.get()))      # 一樣的數字就不重畫（拉拉桿時比較順）
         if self.polish_group() == "dry":          # 無效果：混響真的是 0，旁邊的數字也顯示「關」（推桿位置只是記住有效果時的設定）
             for r in self.rv:
                 fm = getattr(r["mix"], "_fmt", None)
                 if fm:
-                    fm[0].config(text="關")
+                    self._set_text(fm[0], "關")
         # 電音風格換了 → 載入那個風格的旋鈕值
         if self.active_preset == "electro" and self.el_style.get() != self._style_applied:
             self._load_style()
@@ -1059,7 +1091,7 @@ class App:
         for r in self.rv:
             fm = getattr(r["mix"], "_fmt", None)
             if fm and abs(ga - 100) > 0.5 and r["type"].get() in REVERB_NAMES and self.polish_group() == "fx":
-                fm[0].config(text="%.0f→%.0f%%" % (float(r["mix"].get()), float(r["mix"].get()) * ga / 100))
+                self._set_text(fm[0], "%.0f→%.0f%%" % (float(r["mix"].get()), float(r["mix"].get()) * ga / 100))
         for name, v in (("inp", self.g_in), ("mon", self.g_mon), ("dry", self.g_dry), ("out", self.g_out), ("bgm", self.g_bgm),
                         ("master", self.g_master), ("monbgm", self.g_monbgm), ("monrv", self.g_monrv), ("monlat", self.g_monlat)):
             self.eng.set_gain(name, float(v.get()) / 100)
@@ -1068,14 +1100,35 @@ class App:
         self.eng.bgm_on = bool(self.bgm_on.get())
         self.eng.bgm_trim_ms = float(self.bgm_trim.get())
         try:
-            self.root.attributes("-alpha", max(0.7, min(1.0, float(self.alpha.get()) / 100)))
+            al = max(0.7, min(1.0, float(self.alpha.get()) / 100))
+            if al != getattr(self, "_alpha_now", None):      # 透明度有變才設（每次都設會讓整個視窗重畫）
+                self._alpha_now = al
+                self.root.attributes("-alpha", al)
         except Exception:
             pass
+        if not getattr(self, "_ui_defer", False):
+            if hasattr(self, "btn_card"):
+                self.refresh_buttons()
+            if hasattr(self, "mixer"):
+                self.mixer.refresh()
+        self.schedule_save()
+
+    def apply_live(self):
+        """拉拉桿時用：聲音馬上變；按鈕顏色、細調面板最多每 50 毫秒更新一次（拉起來比較順、不搶電腦）。"""
+        self._ui_defer = True
+        try:
+            self.apply()
+        finally:
+            self._ui_defer = False
+        if not getattr(self, "_ui_job", None):
+            self._ui_job = self.root.after(50, self._ui_flush)
+
+    def _ui_flush(self):
+        self._ui_job = None
         if hasattr(self, "btn_card"):
             self.refresh_buttons()
         if hasattr(self, "mixer"):
             self.mixer.refresh()
-        self.schedule_save()
 
     # ---- 效果與細調
     def edit_keys(self, p):
@@ -1775,8 +1828,16 @@ class App:
         self.msg.config(text=("🎧 耳機獨佔開：耳機孔只給調音台用（其他程式從這個耳機孔不會有聲音），延遲最低。"
                               if self.mon_excl.get() else "🎧 耳機獨佔關：其他程式也可以用這個耳機孔了。"), fg=C_SUB)
         if self.eng.running:                        # 要重新開一次耳機才會生效
-            self.eng.stop()
-            self.start_engine(self.ultra.get())
+            self.restart_engine()
+
+    def on_in_excl(self):
+        self.schedule_save()
+        if hasattr(self.eng, "set_engine"):
+            self.eng.set_engine("in_excl", 1.0 if self.in_excl.get() else 0.0)
+        self.msg.config(text=("🎤 麥克風獨佔開：這支麥克風只給調音台用（直播 App 走虛擬線不受影響；LINE、Discord 等直接用這支麥克風的會收不到），延遲再少一點。"
+                              if self.in_excl.get() else "🎤 麥克風獨佔關：其他程式也可以直接用這支麥克風了。"), fg=C_SUB)
+        if self.eng.running:
+            self.restart_engine()
 
     def _vpos_text(self):
         p = getattr(self.eng, "bgm_vocal_pos", None)
@@ -1872,6 +1933,8 @@ class App:
                 self.rec_label.config(text="沒有錄到聲音")
                 return
             voice, bgm = self.eng.get_recording("voice"), self.eng.get_recording("bgm")
+            if hasattr(self.eng, "rec_release"):
+                self.eng.rec_release()                     # 引擎裡那份已經拿出來了：放掉記憶體
             name = self._add_take(dict(wet=wet, dry=dry, voice=voice, bgm=bgm), secs)
             self.rec_label.config(text="已暫存「%s」，可以再錄下一段" % name.split("　")[0])
         else:
@@ -1884,12 +1947,34 @@ class App:
         self._take_no += 1
         name = "第 %d 段　%s　%s%s" % (self._take_no, datetime.datetime.now().strftime("%H:%M:%S"), fmt_time(secs),
                                      "（滿 5 分鐘自動接下一段）" if cont else "")
-        self.takes.append(dict(name=name, wet=d["wet"], dry=d["dry"], voice=d.get("voice"), bgm=d.get("bgm"), secs=secs,
-                               trim=float(self.bgm_trim.get())))
-        if len(self.takes) > 30:                       # 最多暫存 30 段，太舊的自動移除
-            self.takes.pop(0)
+        mk = lambda a: None if a is None else Stem(a)
+        self.takes.append(dict(name=name, no=self._take_no, wet=mk(d["wet"]), dry=mk(d["dry"]), voice=mk(d.get("voice")),
+                               bgm=mk(d.get("bgm")), secs=secs, trim=float(self.bgm_trim.get()), saved=False))
+        while len(self.takes) > 30:                    # 最多暫存 30 段，太舊的自動移除
+            self._drop_take(self.takes.pop(0))
+        self._limit_take_ram()
         self.refresh_takes(select=len(self.takes) - 1)
         return name
+
+    def _drop_take(self, t):
+        for k in ("wet", "dry", "voice", "bgm"):
+            if isinstance(t.get(k), Stem):
+                t[k].drop()
+
+    def _limit_take_ram(self):
+        """暫存清單太佔記憶體時，把最舊的幾段搬到暫存資料夾（電腦記憶體不會被錄音吃光 → 直播不會卡）。"""
+        stems = [t[k] for t in self.takes for k in ("wet", "dry", "voice", "bgm") if isinstance(t.get(k), Stem)]
+        total = sum(x.ram for x in stems)
+        for x in stems:                                # 由舊到新
+            if total <= TAKE_RAM_MB * 1024 * 1024:
+                break
+            r = x.ram
+            try:
+                x.spill()
+                total -= r
+            except Exception:
+                log_error(traceback.format_exc())
+                break
 
     def _take_rollover(self):
         """錄滿 5 分鐘時引擎會無縫接著錄：把錄滿的那段拿出來放進清單。"""
@@ -1917,12 +2002,12 @@ class App:
     def take_mix(self, t):
         """錄音的直播聲音：如果錄的時候人聲、伴奏有分開存，就照「目前」的伴奏對齊重新混（播放中拉對齊會即時改變）。"""
         import numpy as np
-        v, b = t.get("voice"), t.get("bgm")
-        if v is None or b is None or len(v) == 0 or len(v) != len(b):
-            return t["wet"]
+        if t.get("voice") is None or t.get("bgm") is None or len(t["voice"]) == 0 or len(t["voice"]) != len(t["bgm"]):
+            return stem(t, "wet")
         d = int(round((float(self.bgm_trim.get()) - float(t.get("trim", 0.0))) * engine.SR / 1000.0))
         if d == 0:
-            return t["wet"]
+            return stem(t, "wet")
+        v, b = stem(t, "voice"), stem(t, "bgm")
         n = len(b)
         if d > 0:
             b2 = np.concatenate((np.zeros(min(d, n), np.float32), b[:max(0, n - d)]))
@@ -1946,7 +2031,7 @@ class App:
         if i is None:
             messagebox.showinfo("聽錄音", "還沒有錄音。")
             return
-        data = self.take_mix(self.takes[i]) if which == "wet" else self.takes[i][which]
+        data = self.take_mix(self.takes[i]) if which == "wet" else stem(self.takes[i], which)
         start = int(max(0.0, float(self.seek_var.get())) * engine.SR) if getattr(self, "_seek_take", None) == i else 0
         if start >= len(data) - 480:
             start = 0
@@ -2026,7 +2111,7 @@ class App:
         self._set_text(self.seek_lbl, "%s / %s" % (fmt_time(sec), fmt_time(secs)))
         if self.eng.playing and getattr(self, "_play_take", None) is not None:
             which = self._play_which or "wet"
-            data = self.take_mix(self.takes[i]) if which == "wet" else self.takes[i][which]
+            data = self.take_mix(self.takes[i]) if which == "wet" else stem(self.takes[i], which)
             pos = int(sec * engine.SR)
             if pos < len(data) - 480:
                 self.eng.play_array(data[pos:])
@@ -2038,7 +2123,9 @@ class App:
             return
         if self.eng.playing:
             self.eng.stop_play()
-        name = self.takes.pop(i)["name"]
+        t = self.takes.pop(i)
+        self._drop_take(t)
+        name = t["name"]
         self.refresh_takes(select=min(i, len(self.takes) - 1) if self.takes else None)
         self.rec_label.config(text="已刪除「%s」" % name.split("　")[0])
 
@@ -2051,8 +2138,7 @@ class App:
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         d = rec_dir()
         try:
-            write_wav(os.path.join(d, "%s_第%d段_處理後.wav" % (stamp, i + 1)), self.take_mix(t))
-            write_wav(os.path.join(d, "%s_第%d段_原聲.wav" % (stamp, i + 1)), t["dry"])
+            self._write_take(t, d, stamp)
         except Exception as e:
             log_error(traceback.format_exc())
             messagebox.showerror("存檔失敗", str(e))
@@ -2062,6 +2148,15 @@ class App:
             os.startfile(d)
         except Exception:
             pass
+
+    def _write_take(self, t, d, stamp):
+        no = t.get("no") or (self.takes.index(t) + 1 if t in self.takes else 1)   # 檔名用那一段自己的編號
+        write_wav(os.path.join(d, "%s_第%d段_處理後.wav" % (stamp, no)), self.take_mix(t))
+        write_wav(os.path.join(d, "%s_第%d段_原聲.wav" % (stamp, no)), stem(t, "dry"))
+        t["saved"] = True
+
+    def unsaved_takes(self):
+        return [t for t in self.takes if not t.get("saved", True)]
 
     # ------------------------------------------------------------ 快捷鍵
     def setup_hotkeys(self):
@@ -2087,14 +2182,30 @@ class App:
 
     # ------------------------------------------------------------ 畫面更新
     def tick(self):
+        """畫面每 60 毫秒更新一次。出錯也不能讓更新停掉（以前出一次錯，聲波、狀態就整個不動了）。"""
+        try:
+            self._tick_body()
+        except Exception:
+            if not getattr(self, "_tick_err_logged", False):
+                self._tick_err_logged = True
+                log_error(traceback.format_exc())
+        finally:
+            self.root.after(60, self.tick)
+
+    def _tick_body(self):
         e = self.eng
         run = e.running
-        for k in ("inp", "mon", "out", "bgm"):
-            getattr(self, "wave_" + k).push(e.lv[k] if run else 0.0)
+        mini_on = bool(getattr(getattr(self, "mini", None), "shown", False))
+        if not mini_on:                     # 縮小版開著時大視窗是藏起來的：不用畫它的聲波（省電腦）
+            lv = e.lv if run else None
+            for k in ("inp", "mon", "out", "bgm"):
+                getattr(self, "wave_" + k).push(lv[k] if run else 0.0)
         try:
             self.mini.refresh()
         except Exception:
-            pass
+            if not getattr(self, "_mini_err_logged", False):    # 記一次就好（每 60 毫秒記一次會把記錄檔塞爆）
+                self._mini_err_logged = True
+                log_error(traceback.format_exc())
 
         import time as _t
         slow = _t.monotonic() - getattr(self, "_st_t", 0) > 0.25      # 音名每 0.25 秒更新一次，不會一直閃
@@ -2127,7 +2238,11 @@ class App:
             if hasattr(self, "lbl_monlat"):
                 sep = bool(getattr(e, "separate", False))
                 pops = getattr(e, "mon_underruns", 0) if sep else e.underruns
-                ex = "・獨佔" if getattr(e, "mon_exclusive", False) else ("・獨佔沒成功" if self.mon_excl.get() and sep else "")
+                ex = ""
+                if self.mon_excl.get() and sep:
+                    ex += "・耳機獨佔" if getattr(e, "mon_exclusive", False) else "・耳機獨佔沒成功"
+                if self.in_excl.get() and sep:
+                    ex += "・麥克風獨佔" if getattr(e, "in_exclusive", False) else "・麥克風獨佔沒成功"
                 bc = getattr(e, "bgm_comp_ms", None)
                 bc = ("｜錄音／直播伴奏自動延後 %.0f ms 對齊人聲" % bc) if bc else ""
                 self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s%s" % (ml, pops, ex, bc))
@@ -2152,7 +2267,6 @@ class App:
                 self._play_which = None
                 self._play_take = None
                 self.refresh_buttons()
-        self.root.after(60, self.tick)
 
     @staticmethod
     def _set_text(w, t):
@@ -2175,8 +2289,7 @@ class App:
             self.block_now *= 2
             if self.ultra.get():
                 self.ultra.set(0)
-            self.eng.stop()
-            self.start_engine(0)
+            self.restart_engine(0)
             self.msg.config(text="耳機那條來不及處理，已調整緩衝（%d）。如果常出現，請關掉其他吃電腦資源的程式。" % self.block_now)
 
     # ---- 一鍵更新
@@ -2240,21 +2353,65 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _finish_update(self, path):
+        if not self._confirm_unsaved("更新會先關掉 PAPA，沒存的就沒了"):     # 先問錄音要不要存（取消＝這次先不更新）
+            self.refresh_scene_bar()
+            return
         try:
             updater.launch_swap(path)
         except Exception as ex:
             messagebox.showerror("更新失敗", str(ex)[:200])
             return
-        self.on_close()            # 存好設定、停掉聲音、關掉；換檔程式會自動重新打開新版
+        self.on_close(ask=False)   # 存好設定、停掉聲音、關掉；換檔程式會自動重新打開新版
 
-    def on_close(self):
+    def _confirm_unsaved(self, why="關掉就沒了"):
+        """錄到一半：先把錄到的放進清單。清單裡還有沒存的 → 問要不要先存。回傳 False＝她按取消（先不要關）。"""
+        try:
+            if self.eng.running and self.eng.recording:
+                self.toggle_rec()
+            left = self.unsaved_takes()
+            if not left:
+                return True
+            ans = messagebox.askyesnocancel(
+                "還有錄音沒存", "暫存清單裡還有 %d 段錄音沒存檔，%s。\n\n要先全部存起來嗎？\n（是＝存好再繼續、否＝不存、取消＝先不要）"
+                % (len(left), why))
+            if ans is None:
+                return False
+            if ans:
+                stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                d = rec_dir()
+                for t in left:
+                    try:
+                        self._write_take(t, d, stamp)
+                    except Exception:
+                        log_error(traceback.format_exc())
+        except Exception:
+            log_error(traceback.format_exc())
+        return True
+
+    def on_close(self, ask=True):
+        if ask and not self._confirm_unsaved():
+            return
         try:
             if self.mini.shown:
                 self.mini_geo.set("+%d+%d" % (self.mini.win.winfo_x(), self.mini.win.winfo_y()))
             self.save_settings()
             self.eng.stop()
         finally:
+            for t in self.takes:
+                self._drop_take(t)
+            clean_take_tmp(mine=True)
             self.root.destroy()
+
+    def restart_engine(self, ultra=None):
+        """重新開聲音（換裝置、開關獨佔、自動加大緩衝時）：錄音中的話，已錄的先放進清單，重開後接著錄。"""
+        was_rec = bool(self.eng.running and self.eng.recording)
+        if was_rec:
+            self.toggle_rec()
+        self.eng.stop()
+        self.start_engine(self.ultra.get() if ultra is None else ultra)
+        if was_rec and self.eng.running:
+            self.toggle_rec()
+            self.rec_label.config(text="聲音重新連線了：前面錄的已放進清單，現在接著錄下一段。")
 
 
 _INSTANCE_PORT = 47391

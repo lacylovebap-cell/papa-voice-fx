@@ -1,6 +1,8 @@
 """介面冒煙測試（需要 tkinter；在 Windows 打包機上執行）。"""
 import json
+import os
 import sys
+import time
 import tkinter as tk
 from tkinter import messagebox
 import app
@@ -200,6 +202,13 @@ check("刪除", "怕怕說唱2" not in a.scenes and list(a.scenes) == ["怕怕�
 a.save_settings()
 s2 = a.load_settings()
 check("我的設定、細調會存進設定檔", "怕怕專屬一" in s2.get("scenes", "") and "fx_tweaks" in s2)
+_sp = os.path.join(app.data_dir(), "settings.json")
+a.save_settings()                              # 再存一次：上一份變成備份
+with open(_sp, "w", encoding="utf8") as _f:
+    _f.write('{"scenes": ')                     # 模擬存到一半電腦當掉（設定檔壞掉）
+check("設定檔壞掉時用上一份備份（不會整個變回新手設定）", "怕怕專屬一" in a.load_settings().get("scenes", ""))
+a.save_settings()
+check("存設定是先寫好再換上去（不會留下暫存檔）", not os.path.exists(_sp + ".tmp") and "怕怕專屬一" in a.load_settings().get("scenes", ""))
 a.clear_fx()
 # 一鍵 CD 質感：只動混響和人聲質感，不動效果和變聲
 a.preset("talk"); card1 = a.card.get()
@@ -279,6 +288,24 @@ a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 a.g_monlat.set(10); a.apply()
 check("耳機延遲拉桿會送到引擎", abs(a.eng.gains.get("monlat", -1) - 0.10) < 1e-9 and hasattr(a, "lbl_monlat"))
 a.g_monlat.set(50); a.apply()
+a.in_excl.set(1); a.on_in_excl(); a.in_excl.set(0); a.on_in_excl()
+check("麥克風獨佔可以勾、取消（沒開始時也不會出錯）", a.in_excl.get() == 0)
+a.g_master.set(90); a.apply_live()
+check("拉拉桿：聲音馬上變（畫面晚一點點更新）", abs(a.eng.gains.get("master", -1) - 0.9) < 1e-9 and getattr(a, "_ui_job", None) is not None)
+root.update(); time.sleep(0.08); root.update()
+check("拉完之後畫面也會更新", getattr(a, "_ui_job", None) is None)
+a.g_master.set(100); a.apply()
+_sched = []
+a._tick_body = lambda: 1 / 0
+a.root.after = lambda ms, fn=None, *args: _sched.append(ms)
+try:
+    a.tick()
+    _ok = True
+except Exception:
+    _ok = False
+del a.root.after
+del a._tick_body
+check("畫面更新出錯也不會整個停掉（下一次更新照樣排好）", _ok and _sched == [60])
 # 人聲質感：↺ 歸零在標題右邊
 check("↺ 歸零在「人聲質感」標題旁邊", int(a.btn_polish_reset.master.grid_info()["row"]) == 0)
 a.undo_style()

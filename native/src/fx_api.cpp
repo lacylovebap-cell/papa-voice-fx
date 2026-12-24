@@ -59,7 +59,7 @@ PAPA_API int papa_fx_set(void* h, const char* key, double v) {
     return 1;
 }
 
-PAPA_API void papa_fx_process(void* h, float* io, int n) { ((VoiceFx*)h)->process(io, n); }
+PAPA_API void papa_fx_process(void* h, float* io, int n) { papa::no_denormals(); ((VoiceFx*)h)->process(io, n); }
 // 上一個區塊混響的左右差（耳機立體寬度用）
 PAPA_API void papa_fx_side(void* h, float* out, int n) {
     VoiceFx* fx = (VoiceFx*)h;

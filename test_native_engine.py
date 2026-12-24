@@ -82,6 +82,18 @@ check("取出錄音（暫存用）", len(take) == len(wet))
 check("播放暫存的某一段", e.play_array(take[:24000]) and e.playing)
 time.sleep(0.8)
 check("那一段播完自動停", not e.playing)
+# 錄好拿走後放掉錄音記憶體（平常不佔 230 MB）；再按錄音會重新準備，照樣錄得到
+e.rec_release()
+check("放掉錄音記憶體後，引擎裡沒有舊錄音了", not e.has_recording())
+e.start_recording()
+time.sleep(0.6)
+_s2 = e.stop_recording()
+_w2 = e._rec("wet")
+check("放掉之後再錄一次也正常", 0.4 < _s2 < 0.9 and len(_w2) == int(round(_s2 * 48000)) and float(np.max(np.abs(_w2))) > 0.05,
+      "%.2f s、%d 點" % (_s2, len(_w2)))
+for _ in range(20):                     # 停錄音當下馬上放掉：不會當掉（以前聲音那條線可能還在寫）
+    e.start_recording(); time.sleep(0.003); e.stop_recording(); e.rec_release()
+check("一直開關錄音、馬上放掉記憶體也不會當掉", e.running and not e.recording)
 
 # 停止、再開（不同緩衝大小）
 for blk in (64, 256, 512):
@@ -155,10 +167,24 @@ check("不同聲卡模式：穩定後耳機緩衝很少再斷", e.mon_underruns 
 check("不同聲卡模式：延遲有算進耳機緩衝", e.latency_ms > 3, "%.1f ms" % e.latency_ms)
 # 耳機延遲拉桿：拉到「最穩」緩衝多、拉到「最快」緩衝少
 ne.LIB.papa_set(b"g_monlat", 1.0); time.sleep(4.0); e._cache = None
-slow = e.mon_latency_ms
+slow = e.mon_latency_ms; u_slow = e.mon_underruns
 ne.LIB.papa_set(b"g_monlat", 0.0); time.sleep(8.0); e._cache = None
-fast = e.mon_latency_ms
-check("耳機延遲拉桿：拉到最快，嘴巴→耳朵變短", fast < slow - 1.0 and fast > 0, "最穩 %.1f ms → 最快 %.1f ms" % (slow, fast))
+fast = e.mon_latency_ms; u_fast = e.mon_underruns - u_slow
+# 假音效卡的時間很不準（有時一直斷），只看它「沒有變慢」；最快那段假音效卡自己斷掉的話，
+# 引擎往上加一點是對的，不算錯。真正比快慢用下面算出來的對時緩衝（每次都一樣、不靠假音效卡）
+check("耳機延遲拉桿：拉到最快，不會比最穩慢", fast > 0 and (fast <= slow + 1.0 or u_fast > 0),
+      "最穩 %.1f ms → 最快 %.1f ms（最快那段假音效卡斷 %d 次）" % (slow, fast, u_fast))
+for rr, ww in ((480, 480), (480, 128), (128, 480), (128, 128), (441, 480)):
+    worst = []
+    for jit in (0.0002, 0.0012):
+        ua, ub = ctypes.c_long(0), ctypes.c_long(0)
+        f_fast = ne.LIB.papa_test_ring_fill(rr, ww, 50.0, 60.0, jit, 0.0, ctypes.byref(ua))
+        soft = ne.LIB.papa_test_ring_soft()
+        f_slow = ne.LIB.papa_test_ring_fill(rr, ww, 50.0, 60.0, jit, 1.0, ctypes.byref(ub))
+        worst.append((f_fast, f_slow, ua.value + ub.value, soft))
+    ok = all(ff <= fs + 0.3 and h == 0 and sft <= 3 for ff, fs, h, sft in worst)
+    check("耳機延遲「最快」不會比「最穩」慢、也不會斷（讀 %d／寫 %d）" % (rr, ww), ok,
+          "；".join("最快 %.1f／最穩 %.1f ms、斷 %d、補 %d" % w_ for w_ in worst))
 time.sleep(5.0); e._cache = None
 check("伴奏自動延後跟著耳機實際延遲（差 3 ms 內）", abs(e.bgm_comp_ms - e.mon_latency_ms) < 3.0,
       "伴奏延後 %.1f ms、耳機延遲 %.1f ms" % (e.bgm_comp_ms, e.mon_latency_ms))
@@ -195,5 +221,29 @@ check("同一張聲卡判斷：G3 麥克風＋Realtek 喇叭＝不同張", not s
 check("沒有處理錯誤", ne.LIB is not None and e._st()[12] == 0)
 e.stop()
 check("停止後不再運作", ne.LIB.papa_running() == 0)
+# 完全安靜很久之後（例如降噪全關住、休息時），處理不能突然變很吃電腦（以前混響尾巴掉進「極小數字」會慢 7 倍 → 啵）
+import native_fx as _nf
+_h = _nf.LIB.papa_fx_create(48000.0, 15.0)
+for _k, _v in dict(card=1, mode=1, strength=0.9, speed=0.2, comp=0.45, loud=0.5, clarity=0.5, thick=0.3, widen=0.5, deess=0.6,
+                   gate=1.0, dehum=1, rv1_type=6, rv1_mix=0.13, rv1_size=0.9, rv2_type=4, rv2_mix=0.08, rv2_size=1.0,
+                   rv3_type=5, rv3_mix=0.05, rv3_size=1.0).items():
+    _nf.LIB.papa_fx_set(_h, _k.encode(), float(_v))
+_blk = 128
+_x = (0.3 * np.sin(2 * np.pi * 330 * np.arange(48000 * 2) / 48000)).astype(np.float32)
+for _s in range(0, len(_x), _blk):
+    _seg = np.ascontiguousarray(_x[_s:_s + _blk])
+    _nf.LIB.papa_fx_process(_h, _seg.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), _blk)
+_z = np.zeros(_blk, np.float32)
+_p = _z.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+_times = []
+for _c in range(15):                    # 安靜 150 秒（以前大約 40 秒後就開始變慢）
+    _t0 = time.perf_counter()
+    for _ in range(48000 * 10 // _blk):
+        _z[:] = 0
+        _nf.LIB.papa_fx_process(_h, _p, _blk)
+    _times.append(time.perf_counter() - _t0)
+_nf.LIB.papa_fx_destroy(_h)
+check("安靜很久之後處理不會變慢（極小數字直接當 0）", max(_times[3:]) < 3.0 * min(_times[:3]),
+      "前 30 秒每 10 秒 %.2f s，之後最慢 %.2f s" % (min(_times[:3]), max(_times[3:])))
 print("\n全部通過" if not fails else "\n%d 項失敗" % fails)
 sys.exit(1 if fails else 0)

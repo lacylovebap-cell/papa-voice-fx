@@ -6,8 +6,20 @@
 #include <cstring>
 #include <vector>
 #include <string>
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#define PAPA_HAS_SSE 1
+#endif
 
 namespace papa {
+
+// 極小的數字（denormal）會讓 CPU 慢 10 倍以上：混響尾巴、濾波器在「完全安靜」幾十秒後就會掉進這個範圍，
+// 處理一下子變很吃電腦 → 來不及 → 啵。每個聲音回呼開頭把它們直接當 0（-6000 dB 以下，聽不到，不改變聲音）。
+static inline void no_denormals() {
+#ifdef PAPA_HAS_SSE
+    _mm_setcsr(_mm_getcsr() | 0x8040);   // FTZ（結果太小＝0）＋ DAZ（輸入太小＝0）
+#endif
+}
 
 static const double PI = 3.14159265358979323846;
 static const double REF_BLOCK = 256.0;   // Python 版的參考區塊大小

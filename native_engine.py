@@ -48,6 +48,7 @@ LIB.papa_rec_copy.argtypes = [_I, ctypes.POINTER(ctypes.c_float), _I]
 LIB.papa_rec_copy.restype = _I
 LIB.papa_rec_len.restype = _I
 LIB.papa_rec_prepare.argtypes = []
+LIB.papa_rec_release.argtypes = []
 LIB.papa_rec_done_len.restype = _I
 LIB.papa_rec_done_copy.argtypes = [_I, ctypes.POINTER(ctypes.c_float), _I]
 LIB.papa_rec_done_copy.restype = _I
@@ -59,10 +60,14 @@ LIB.papa_test_bgm_sim.argtypes = [_I, _I, _I, _D, _D, _I]
 LIB.papa_test_bgm_sim.restype = ctypes.c_long
 LIB.papa_test_ring_tone.argtypes = [_I, _I, _D, _D, _D, _I, ctypes.POINTER(ctypes.c_float), _I, ctypes.POINTER(ctypes.c_long)]
 LIB.papa_test_ring_tone.restype = _I
+LIB.papa_test_ring_fill.argtypes = [_I, _I, _D, _D, _D, _D, ctypes.POINTER(ctypes.c_long)]
+LIB.papa_test_ring_fill.restype = _D
+LIB.papa_test_ring_soft.restype = ctypes.c_long
 LIB.papa_test_same_card.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
 LIB.papa_test_same_card.restype = _I
 
 sd = LIB   # app.py 用「engine.sd is None」判斷套件是否正常
+_UNSET = object()     # 「還沒送過」的記號
 
 COLOR_IDS = {"原本": 0, "人聲修飾": 1, "少女甜嗓": 2, "御姐煙嗓": 3, "古風戲腔": 4, "ASMR": 5}
 MODE_IDS = {"off": 0, "scale": 1, "chrom": 2, "robot": 3, "natural": 4, "electro": 5}
@@ -157,6 +162,7 @@ class _Fx:
 class Engine:
     def __init__(self):
         self.params = {}
+        self._sent = {}          # 已經送到引擎的值（一樣的就不重送）
         self.gains = dict(inp=1.0, mon=1.0, dry=0.0, out=1.0, bgm=0.8)
         self._bgm_on = True
         self._bgm_trim = 0.0
@@ -225,6 +231,10 @@ class Engine:
         return self._st()[26] > 0.5
 
     @property
+    def in_exclusive(self):
+        return self._st()[28] > 0.5
+
+    @property
     def mon_latency_ms(self):
         """耳機現在的延遲（嘴巴→耳朵，估計，會跟著緩衝即時變）。"""
         return self._st()[23]
@@ -267,8 +277,13 @@ class Engine:
 
     # ---- 參數
     def set_params(self, **kw):
+        # 只送「有變」的：拉一個拉桿時不用把上百個設定全部重送一遍（聲音那條線少做很多事）
+        sent = self._sent
         for k, v in kw.items():
             self.params[k] = v
+            if sent.get(k, _UNSET) == v:
+                continue
+            sent[k] = v
             if k == "mode":
                 v = MODE_IDS.get(v, 0)
             elif k == "scale":
@@ -280,8 +295,12 @@ class Engine:
             LIB.papa_set(k.encode(), float(v))
 
     def set_gain(self, name, value):
-        self.gains[name] = float(value)
-        LIB.papa_set(("g_" + name).encode(), float(value))
+        v = float(value)
+        self.gains[name] = v
+        if self._sent.get("g_" + name, _UNSET) == v:
+            return
+        self._sent["g_" + name] = v
+        LIB.papa_set(("g_" + name).encode(), v)
 
     @property
     def bgm_on(self):
@@ -290,6 +309,9 @@ class Engine:
     @bgm_on.setter
     def bgm_on(self, v):
         self._bgm_on = bool(v)
+        if self._sent.get("bgm_on", _UNSET) == self._bgm_on:     # 一樣就不重送（每次調東西都會設一次）
+            return
+        self._sent["bgm_on"] = self._bgm_on
         LIB.papa_set(b"bgm_on", 1.0 if v else 0.0)
 
     @property
@@ -299,6 +321,9 @@ class Engine:
     @bgm_trim_ms.setter
     def bgm_trim_ms(self, v):
         self._bgm_trim = float(v)
+        if self._sent.get("bgm_trim_ms", _UNSET) == self._bgm_trim:
+            return
+        self._sent["bgm_trim_ms"] = self._bgm_trim
         LIB.papa_set(b"bgm_trim_ms", float(v))
 
     # ---- 開始／停止
@@ -368,6 +393,10 @@ class Engine:
         k = LIB.papa_rec_copy({"wet": 0, "dry": 1, "voice": 2, "bgm": 3}[which], buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), n)
         return buf[:k]
 
+    def rec_release(self):
+        """錄好的已經拿走了：放掉引擎裡的錄音記憶體。"""
+        LIB.papa_rec_release()
+
     def rec_prepare(self):
         """錄很久時先準備備用的一組（錄滿 5 分鐘會無縫接下去）。"""
         LIB.papa_rec_prepare()
@@ -392,7 +421,6 @@ class Engine:
     def play_array(self, arr):
         """在耳機播放任意一段聲音（暫存清單用）。"""
         a = np.ascontiguousarray(np.asarray(arr, np.float32))
-        self._play_keep = a
         ok = LIB.papa_play_buffer(a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), len(a)) == 1
         self._cache = None
         return ok

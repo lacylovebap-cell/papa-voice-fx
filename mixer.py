@@ -224,7 +224,7 @@ class MixerPage(tk.Frame):
                 label(ed, "這層目前關著，選一個類型就會打開。", 9, SUB).pack(anchor="w", pady=8)
             else:
                 d = a.reverb_type_defaults(v["type"].get())
-                cbk = lambda: a.apply()
+                cbk = lambda: a.apply_live()
                 self._knob_grid(ed, [
                     ("mix", v["mix"], 0, 100, "深度", "{:.0f}%", 30, 1, cbk),
                     ("size", v["size"], 0, 100, "殘響長度", "{:.0f}%", d["size"], 1, cbk),
@@ -237,7 +237,7 @@ class MixerPage(tk.Frame):
                 small_button(ed, "↺ 恢復這個類型的預設", lambda: (a.on_reverb_type(i), self.open_editor("rv", i))).pack(anchor="w", pady=(8, 0))
         elif kind == "polish":
             self._title("人聲質感", ("現在調的是「無效果」自己的一組。" if a.active_preset is None else "現在調的是效果共用的一組（無效果另外一組）。") + "都是 0＝不改變原本的聲音。降噪所有效果共用。")
-            cbk = lambda: a.apply()
+            cbk = lambda: a.apply_live()
             self._knob_grid(ed, [
                 ("loud", a.polish["loud"], 0, 100, "響度", "{:.0f}%", 0, 1, cbk),
                 ("clarity", a.polish["clarity"], 0, 100, "清晰度", "{:.0f}%", 0, 1, cbk),

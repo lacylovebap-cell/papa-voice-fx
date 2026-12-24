@@ -173,6 +173,7 @@ class MiniWindow:
         return tk.Label(parent, text=text, bg=A.C_BG, fg=A.C_SUB, font=self.font(), padx=0, pady=0, bd=0, **kw)
 
     def _build(self):
+        self._rec_drawn = None             # 重新排過：錄音燈要重畫
         a, A, w = self.app, self.A, self.win
         # 標題列：PAPA、錄音、置頂、展開
         tb = tk.Frame(w, bg=A.C_DEEP)
@@ -226,7 +227,7 @@ class MiniWindow:
             self._lbl(r, name, width=3, anchor="w").pack(side="left")
             self._btn(r, "−", lambda v=var, lo=lo, hi=hi: self.nudge(v, -1, lo, hi), w=1).pack(side="left")
             ttk.Scale(r, from_=lo, to=hi, variable=var, orient="horizontal", length=P(62),
-                      command=lambda _v: a.apply()).pack(side="left", padx=1)
+                      command=lambda _v: a.apply_live()).pack(side="left", padx=1)
             self._btn(r, "+", lambda v=var, lo=lo, hi=hi: self.nudge(v, +1, lo, hi), w=1).pack(side="left")
             vl = self._lbl(r, "", width=5, anchor="e")      # 放大時「100%」也不會擠到 ＋
             vl.pack(side="left")
@@ -328,6 +329,12 @@ class MiniWindow:
         return m
 
     # ---- 每次 tick 更新（聲波、亮哪顆、數字、錄音）
+    @staticmethod
+    def _paint(w, bg, fg):
+        if getattr(w, "_painted", None) != (bg, fg):
+            w._painted = (bg, fg)
+            w.config(bg=bg, fg=fg)
+
     def refresh(self):
         if not self.shown:
             return
@@ -340,23 +347,27 @@ class MiniWindow:
             t = "%d%%" % round(float(var.get()))
             if vl.cget("text") != t:
                 vl.config(text=t)
+        # 只有顏色真的變了才重畫（縮小版開著直播時，每秒會更新十幾次，不重畫一樣的東西比較省電腦）
+        paint = self._paint
         cur = a.active_preset
         for key, b in self.fx_btns.items():
             on = key == cur
-            b.config(bg=A.C_ACCENT if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
+            paint(b, A.C_ACCENT if on else A.C_BTN, A.C_DARKTXT if on else A.C_TXT)
         for i, b in enumerate(self.lis_btns):
             on = int(a.listen.get()) == i
-            b.config(bg=A.C_ACCENT if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
+            paint(b, A.C_ACCENT if on else A.C_BTN, A.C_DARKTXT if on else A.C_TXT)
         st = getattr(a, "_style_now", None)
         for k, b in self.oc_btns.items():
             on = k == st and cur is not None
-            b.config(bg=A.C_ACCENT if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
+            paint(b, A.C_ACCENT if on else A.C_BTN, A.C_DARKTXT if on else A.C_TXT)
         for key, on in (("bgm", bool(a.bgm_on.get())), ("vcut", bool(a.vocal_cut.get())), ("card", bool(a.card.get()))):
             col = {"bgm": A.C_GREEN, "vcut": A.C_YELLOW, "card": A.C_PINK}[key]
-            self.sw_btns[key].config(bg=col if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
+            paint(self.sw_btns[key], col if on else A.C_BTN, A.C_DARKTXT if on else A.C_TXT)
         rec = bool(getattr(e, "recording", False))
-        self.rec_cv.itemconfig(self.rec_dot, fill=A.C_PINK if rec else A.C_BTN)
-        self.rec_cv.itemconfig(self.rec_in, fill=A.C_DARKTXT if rec else A.C_PINK)
+        if getattr(self, "_rec_drawn", None) != rec:
+            self._rec_drawn = rec
+            self.rec_cv.itemconfig(self.rec_dot, fill=A.C_PINK if rec else A.C_BTN)
+            self.rec_cv.itemconfig(self.rec_in, fill=A.C_DARKTXT if rec else A.C_PINK)
         if rec:
             import time
             if not getattr(self, "_rec_t0", None):
