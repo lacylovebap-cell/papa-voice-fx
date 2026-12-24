@@ -296,9 +296,24 @@ check("刪掉自己的一鍵：按鈕不見", "說唱一" not in a.style_btns an
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 # 精簡版面：寬度、收起來的區塊、只在需要時出現的東西
 a.wrap.update_idletasks()
-check("精簡版：整個畫面寬度 ≤ 800（拉桿短、左右兩欄）", a.wrap.winfo_reqwidth() <= 800, "%d px" % a.wrap.winfo_reqwidth())
+check("精簡版：整個畫面很小（寬 ≤ 660、高 ≤ 480）", a.wrap.winfo_reqwidth() <= 660 and a.wrap.winfo_reqheight() <= 480,
+      "%d×%d px" % (a.wrap.winfo_reqwidth(), a.wrap.winfo_reqheight()))
+_fw, _fh = a._fit_size()
+_bar = a.scene_bar.winfo_reqheight() if a.scene_bar.winfo_manager() else 0
+check("視窗剛好包住內容（不用捲、不留一大塊空白）", 0 <= _fw - a.wrap.winfo_reqwidth() <= 30 and 0 <= _fh - _bar - a.wrap.winfo_reqheight() <= 60,
+      "視窗 %d×%d" % (_fw, _fh))
+a.nb.select(a.mixer); root.update()
+check("切到細調：視窗放大到旋鈕放得下", a._fit_size()[0] >= 780)
+a.nb.select(0); root.update()
+check("切回簡單：變回小視窗", a._fit_size() == (_fw, _fh))
+a._user_size = (700, 500); a._fit_window()
+check("自己拉過視窗大小：就照她的", a._fit_set == (700, 500))
+a._user_size = None; a._fit_window()
+check("只有一個「麥克風獨佔」，沒有耳機獨佔", not hasattr(a, "mon_excl") and "麥克風獨佔" in a.cb_excl.cget("text"))
 _ws = a.wrap.pack_slaves()
-check("聲音管道在主畫面最上面（在左右兩欄上面，不用展開）", a.pipe_card in _ws and _ws.index(a.pipe_card) < _ws.index(a.cols))
+_left = a.pipe_card.master
+check("聲音管道在主畫面最上面（左欄第一塊，不用展開）", _left.pack_slaves()[0] is a.pipe_card and _left.master is a.cols
+      and a.cols in _ws and _ws.index(a.cols) <= 2)
 check("聲音管道每一條：名字＋選裝置＋音量＋跳動波形",
       all(w.winfo_manager() == "grid" for w in (a.cb_in, a.cb_mon, a.cb_out, a.cb_bgm,
                                                 a.wave_inp, a.wave_mon, a.wave_out, a.wave_bgm))
@@ -367,20 +382,22 @@ class _FakeEx:
         return self._hr
     def endpoint_id(self, which):
         return self._ids[which]
-_e0, _ie0, _me0 = a.eng, a.in_excl.get(), a.mon_excl.get()
-a.in_excl.set(1); a.mon_excl.set(1)
+_e0, _ie0 = a.eng, a.in_excl.get()
+a.in_excl.set(1)
 a.eng = _FakeEx(-19, -202); a._excl_tip()
 _m = a.msg.cget("text")
 check("麥克風獨佔沒成功（被別的程式用著）：說要關掉那個程式", "麥克風獨佔沒成功" in _m and "別的程式" in _m and "聆聽此裝置" in _m, _m)
-check("耳機獨佔沒成功（Windows 沒允許）：說要去哪裡勾", "耳機獨佔沒成功" in _m and "允許應用程式取得此裝置的獨佔控制" in _m, _m)
+check("不會再提到耳機獨佔", "耳機獨佔" not in _m, _m)
 check("狀態那行也寫原因", a._excl_why(-19) == "（被別的程式用著）" and a._excl_why(0) == "" and "錯誤 -5" in a._excl_why(-5))
 check("原因不是 Windows 擋住：不出現「幫我打開」", not a.excl_fix_row.winfo_manager())
+a.eng = _FakeEx(-202, 0); a._excl_tip(); _m = a.msg.cget("text")
+check("Windows 沒允許（問不到細節）：說要去哪裡勾", "允許應用程式取得此裝置的獨佔控制" in _m, _m)
 a.eng = _FakeEx(0, 0); a.msg.config(text="x"); a._excl_tip()
 check("獨佔都成功：不跳說明", a.msg.cget("text") == "x")
 # Windows 沒勾「允許獨佔」：PAPA 幫她打開
 _G3 = "五星级的 (Tenlamp G3 SoundCard)"
 _di0 = a.dev_in.get()
-a.dev_in.set(_G3); a.mon_excl.set(0)
+a.dev_in.set(_G3)
 _rs, _ask, _panel = [], [], []
 _rs0, _ask0, _panel0, _run0 = a.restart_engine, messagebox.askyesno, app.open_sound_panel, app.run_elevated
 a.restart_engine = lambda *x, **k: _rs.append(1)
@@ -431,7 +448,7 @@ check("小幫手：沒有原生引擎或沒給裝置就不做", app.allow_excl_h
 a.restart_engine, messagebox.askyesno, app.open_sound_panel, app.run_elevated = _rs0, _ask0, _panel0, _run0
 a._excl_asked.clear(); a._excl_tried.clear(); a._excl_fixed = False
 a.dev_in.set(_di0)
-a.eng = _e0; a.in_excl.set(_ie0); a.mon_excl.set(_me0); a._excl_tip()
+a.eng = _e0; a.in_excl.set(_ie0); a._excl_tip()
 a.g_master.set(90); a.apply_live()
 check("拉拉桿：聲音馬上變（畫面晚一點點更新）", abs(a.eng.gains.get("master", -1) - 0.9) < 1e-9 and getattr(a, "_ui_job", None) is not None)
 root.update(); time.sleep(0.08); root.update()

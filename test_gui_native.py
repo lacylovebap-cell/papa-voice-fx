@@ -99,6 +99,12 @@ a._limit_take_ram()
 check("記憶體太多時，舊的段落搬到暫存資料夾，還是聽得到", a.takes[0]["wet"].q is None and os.path.exists(a.takes[0]["wet"].path)
       and len(a.take_mix(a.takes[0])) == len(a.takes[0]["wet"]))
 _app.TAKE_RAM_MB = _old
+a._status_for = None; a._started_at = time.time() - 9
+a._write_status(a.eng)
+import json as _js
+_sf = os.path.join(app.data_dir(), "status.json")
+_st = _js.load(open(_sf, encoding="utf-8")) if os.path.exists(_sf) else {}
+check("實際開成什麼模式會記在 status.json", "mic_exclusive" in _st and _st.get("latency_ms", 0) > 0 and "mode" in _st, str(_st)[:200])
 for t in a.takes:
     t["saved"] = True
 a.on_close()

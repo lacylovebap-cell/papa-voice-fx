@@ -17,7 +17,7 @@ if app.NATIVE:
     app.engine.LIB.papa_set(b"force_sep", 1.0)     # 跟怕怕一樣：麥克風、耳機不同聲卡（耳機延遲＋獨佔那排會出現）
 root = tk.Tk()
 a = app.App(root)
-root.geometry("790x720+0+0")
+root.geometry("+0+0")
 a.refresh_devices(True)
 a.start_engine(0)
 a.refresh_scene_bar()          # 沒存「我的設定」：最上面那條不出現（跟怕怕現在一樣）
