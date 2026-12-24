@@ -13,6 +13,13 @@
 #include "third_party/miniaudio.h"
 
 #include "dsp.hpp"
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
+#include <xmmintrin.h>
+// 聲音那條線上把極小的數字直接當 0（混響、濾波器尾巴慢慢變小時，CPU 不會突然變很慢而「啵」）
+static inline void no_denormals() { _mm_setcsr(_mm_getcsr() | 0x8040); }
+#else
+static inline void no_denormals() {}
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -555,6 +562,7 @@ struct Engine {
 
     static void main_cb(ma_device* d, void* out, const void* in, ma_uint32 frames) {
         Engine* e = (Engine*)d->pUserData;
+        no_denormals();
         try {
             e->process((const float*)in, (float*)out, (int)frames);
         } catch (...) {
@@ -566,6 +574,7 @@ struct Engine {
     static void cap_cb(ma_device* d, void*, const void* in, ma_uint32 frames) {
         Engine* e = (Engine*)d->pUserData;
         if (e->sep_out.size() < 2 * (size_t)frames) return;
+        no_denormals();
         float* o = e->sep_out.data();
         try {
             e->process((const float*)in, o, (int)frames);
@@ -683,6 +692,7 @@ struct Engine {
             const bool mex = exclusive || mon_excl;
             m.playback.shareMode = mex ? ma_share_mode_exclusive : ma_share_mode_shared;
             m.dataCallback = mon_cb; m.pUserData = this;
+            m.wasapi.usage = ma_wasapi_usage_pro_audio;   // Windows 把聲音這條線排在最優先（電腦忙也比較不會啵）
             ma_result rm = ma_device_init(&ctx, &m, &mon_dev);
             mon_excl_on = mex && rm == MA_SUCCESS;
             if (rm != MA_SUCCESS && mex) { m.playback.shareMode = ma_share_mode_shared; rm = ma_device_init(&ctx, &m, &mon_dev); }
@@ -696,6 +706,7 @@ struct Engine {
             c.capture.format = ma_format_f32; c.capture.channels = 1;
             c.capture.shareMode = exclusive ? ma_share_mode_exclusive : ma_share_mode_shared;
             c.dataCallback = cap_cb; c.pUserData = this;
+            c.wasapi.usage = ma_wasapi_usage_pro_audio;   // Windows 把聲音這條線排在最優先（電腦忙也比較不會啵）
             ma_result r = ma_device_init(&ctx, &c, &main_dev);
             if (r != MA_SUCCESS && exclusive) { c.capture.shareMode = ma_share_mode_shared; r = ma_device_init(&ctx, &c, &main_dev); }
             if (r != MA_SUCCESS) { last_error = std::string("開啟麥克風失敗：") + ma_result_description(r); ma_device_uninit(&mon_dev); mon_on = false; return -3; }
@@ -715,6 +726,7 @@ struct Engine {
         c.dataCallback = main_cb;
         c.pUserData = this;
         c.wasapi.noAutoConvertSRC = MA_FALSE;
+        c.wasapi.usage = ma_wasapi_usage_pro_audio;   // Windows 把聲音這條線排在最優先（電腦忙也比較不會啵）
         ma_result r = ma_device_init(&ctx, &c, &main_dev);
         if (r != MA_SUCCESS && exclusive) {   // 獨佔失敗就用一般模式
             c.capture.shareMode = c.playback.shareMode = ma_share_mode_shared;
@@ -733,6 +745,7 @@ struct Engine {
             o.playback.pDeviceID = &pb[out_idx].id;
             o.playback.format = ma_format_f32; o.playback.channels = 2;
             o.dataCallback = cable_cb; o.pUserData = this;
+            o.wasapi.usage = ma_wasapi_usage_pro_audio;   // Windows 把聲音這條線排在最優先（電腦忙也比較不會啵）
             if (ma_device_init(&ctx, &o, &cable_dev) == MA_SUCCESS) cable_on = true;
             else last_error = "直播輸出開啟失敗";
         }
@@ -749,6 +762,7 @@ struct Engine {
             b.capture.format = ma_format_f32; b.capture.channels = 2;
             b.periodSizeInFrames = (ma_uint32)block;
             b.dataCallback = bgm_cb; b.pUserData = this;
+            b.wasapi.usage = ma_wasapi_usage_pro_audio;
             if (ma_device_init(&ctx, &b, &bgm_dev) == MA_SUCCESS) bgm_on_dev = true;
             else last_error = "伴奏擷取失敗";
         }
