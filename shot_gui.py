@@ -14,6 +14,7 @@ except Exception as e:
 if app.NATIVE:
     app.engine.LIB.papa_use_null_backend(1)
     app.engine.LIB.papa_set(b"test_tone_hz", 220.0)
+    app.engine.LIB.papa_set(b"force_sep", 1.0)     # 跟怕怕一樣：麥克風、耳機不同聲卡（耳機延遲＋獨佔那排會出現）
 root = tk.Tk()
 a = app.App(root)
 root.geometry("790x720+0+0")
@@ -49,12 +50,16 @@ def shot(name, win=None):
 
 root.lift(); root.attributes("-topmost", True)
 shot("1_simple")
-# 打開會收起來的東西：裝置與聲道音量、去齒音／降噪／避讓、去人聲細調、進階設定
-if not a.dev_open:
-    a.toggle_dev()
+# 打開會收起來的東西：去齒音／降噪／避讓、去人聲細調、進階設定
 a.toggle_locks(); a.vocal_cut.set(1); a.apply(); a.toggle_adv()
 a.canvas.yview_moveto(1.0); shot("2_simple_bottom")
-a.toggle_adv(); a.toggle_locks(); a.vocal_cut.set(0); a.apply(); a.toggle_dev()
+a.toggle_adv(); a.toggle_locks(); a.vocal_cut.set(0); a.apply()
+# Windows 擋住麥克風獨佔時：「🔓 幫我打開」那條
+_st = a._excl_state
+a._excl_state = lambda: [dict(which=0, name="麥克風", page="錄製", err=-202, off=True, busy=False, fmt=False,
+                              fixable=True, dev="五星级的 (Tenlamp G3 SoundCard)")]
+a._excl_tip(); a.canvas.yview_moveto(0.0); shot("9_excl_fix")
+a._excl_state = _st; a._excl_tip()
 a.open_mixer("fx"); shot("3_mixer_electro")
 a.open_mixer("rv", 1); shot("4_mixer_reverb")
 a.open_mixer("polish"); shot("5_mixer_polish")

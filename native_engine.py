@@ -65,6 +65,17 @@ LIB.papa_test_ring_fill.restype = _D
 LIB.papa_test_ring_soft.restype = ctypes.c_long
 LIB.papa_test_same_card.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
 LIB.papa_test_same_card.restype = _I
+LIB.papa_dev_endpoint_id.argtypes = [_I, ctypes.c_char_p, _I]
+LIB.papa_dev_endpoint_id.restype = _I
+LIB.papa_excl_allow.argtypes = [_I]
+LIB.papa_excl_allow.restype = _I
+LIB.papa_excl_allow_id.argtypes = [ctypes.c_char_p]
+LIB.papa_excl_allow_id.restype = _I
+
+
+def allow_exclusive_id(dev_id):
+    """系統管理員小幫手用：打開這個裝置（Windows 裝置代號）的「允許獨佔」「獨佔優先」。回傳 Windows 的回答（>=0＝成功）。"""
+    return int(LIB.papa_excl_allow_id(str(dev_id).encode("utf-8")))
 
 sd = LIB   # app.py 用「engine.sd is None」判斷套件是否正常
 _UNSET = object()     # 「還沒送過」的記號
@@ -239,6 +250,23 @@ class Engine:
         """獨佔沒成功的原因（麥克風, 耳機）：miniaudio 的錯誤碼，0＝沒試或成功。"""
         s = self._st()
         return int(s[35]), int(s[36])
+
+    @property
+    def excl_probe(self):
+        """獨佔沒成功時問 Windows 的結果：{"in": (允許獨佔, 獨佔優先, 試獨佔的回答), "mon": (…)}。
+        前兩個是控制台裡那兩個勾（1 勾、0 沒勾、-1 問不到），最後一個是 Windows 的原始回答（HRESULT，0＝沒問）。"""
+        s = self._st()
+        return {"in": (int(s[37]), int(s[38]), int(s[39])), "mon": (int(s[40]), int(s[41]), int(s[42]))}
+
+    def endpoint_id(self, which):
+        """這次開的麥克風（0）／耳機（1）的 Windows 裝置代號；拿不到是空字串。"""
+        b = ctypes.create_string_buffer(512)
+        return b.value.decode("utf-8", "replace") if LIB.papa_dev_endpoint_id(int(which), b, len(b)) == 0 else ""
+
+    def allow_exclusive(self, which):
+        """幫忙打開麥克風（0）／耳機（1）在 Windows 的「允許獨佔」「獨佔優先」。回傳 Windows 的回答（>=0＝成功；
+        權限不夠＝E_ACCESSDENIED，要改用系統管理員小幫手）。"""
+        return int(LIB.papa_excl_allow(int(which)))
 
     @property
     def dev_timing(self):

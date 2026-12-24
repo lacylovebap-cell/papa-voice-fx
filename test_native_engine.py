@@ -168,6 +168,11 @@ check("不同聲卡模式：延遲有算進耳機緩衝", e.latency_ms > 3, "%.1
 _dt = e.dev_timing
 check("問得到麥克風、耳機實際每幾 ms、格式", all(_dt[k][0] > 0.5 and abs(_dt[k][2] - 48000) < 1 for k in ("in", "mon")), str(_dt))
 check("沒勾獨佔：沒有獨佔錯誤碼", e.excl_errors == (0, 0), str(e.excl_errors))
+check("沒有獨佔失敗：不用問 Windows（兩個勾都是「沒問」）",
+      e.excl_probe == {"in": (-1, -1, 0), "mon": (-1, -1, 0)}, str(e.excl_probe))
+check("測試裝置沒有 Windows 裝置代號、也不能改獨佔設定（不會當掉）",
+      e.endpoint_id(0) == "" and e.endpoint_id(1) == "" and e.allow_exclusive(0) < 0 and e.allow_exclusive(1) < 0)
+check("小幫手給錯的裝置代號：回報失敗、不會當掉", ne.allow_exclusive_id("{not-a-device}") < 0)
 # 耳機延遲拉桿：拉到「最穩」緩衝多、拉到「最快」緩衝少
 ne.LIB.papa_set(b"g_monlat", 1.0); time.sleep(4.0); e._cache = None
 slow = e.mon_latency_ms; u_slow = e.mon_underruns

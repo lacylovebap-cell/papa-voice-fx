@@ -82,6 +82,108 @@ static void dev_timing(ma_device* d, bool playback, bool excl, double& per_ms, d
     ma_IAudioClient3_Release(ac3);
 #endif
 }
+
+// ---------------------------------------------------------------- 獨佔：問 Windows 為什麼不給、幫忙打開
+// 控制台「聲音」→ 裝置「內容」→「進階」那兩個勾：
+//   ,3＝允許應用程式取得此裝置的獨佔控制　,4＝獨佔模式應用程式優先（Windows 預設兩個都勾）
+#if defined(MA_HAS_WASAPI)
+static const PROPERTYKEY PAPA_PKEY_ExclAllow = {{0xB3F8FA53, 0x0004, 0x438E, {0x90, 0x03, 0x51, 0xA4, 0x6E, 0x13, 0x9B, 0xFC}}, 3};
+static const PROPERTYKEY PAPA_PKEY_ExclPrio  = {{0xB3F8FA53, 0x0004, 0x438E, {0x90, 0x03, 0x51, 0xA4, 0x6E, 0x13, 0x9B, 0xFC}}, 4};
+
+// 這條執行緒還沒開 COM 就開一下（離開時關回去）
+struct ComScope {
+    ma_context* c;
+    HRESULT r;
+    explicit ComScope(ma_context* cc) : c(cc) { r = ma_CoInitializeEx(c, NULL, MA_COINIT_VALUE); }
+    ~ComScope() { if (r == S_OK || r == S_FALSE) ma_CoUninitialize(c); }
+};
+
+// 開／關（1／0）；沒有這個值或看不懂＝-1
+static int pv_flag(const MA_PROPVARIANT& v) {
+    if (v.vt == VT_UI4 || v.vt == VT_I4) { ULONG x = 0; std::memcpy(&x, v.pad, sizeof x); return x ? 1 : 0; }
+    if (v.vt == VT_BOOL) { short x = 0; std::memcpy(&x, v.pad, sizeof x); return x ? 1 : 0; }
+    if (v.vt == VT_UI1) return v.pad[0] ? 1 : 0;
+    return -1;
+}
+#endif
+
+// 獨佔沒成功時問一次（只讀，不改任何東西）：allow／prio＝那兩個勾（1 勾、0 沒勾、-1 問不到）、
+// fmt_hr＝用裝置自己的格式問「獨佔行不行」的原始回答（和 miniaudio 開獨佔時同一個問法；0＝沒問到）
+static void excl_probe(ma_context* ctx, const ma_device_id* id, int& allow, int& prio, int& fmt_hr) {
+    allow = prio = -1; fmt_hr = 0;
+#if defined(MA_HAS_WASAPI)
+    if (ctx == nullptr || ctx->backend != ma_backend_wasapi || id == nullptr) return;
+    ComScope com(ctx);
+    ma_IMMDevice* dev = nullptr;
+    if (ma_context_get_MMDevice__wasapi(ctx, ma_device_type_capture, id, &dev) != MA_SUCCESS || dev == nullptr) return;
+    ma_IPropertyStore* ps = nullptr;
+    if (SUCCEEDED(ma_IMMDevice_OpenPropertyStore(dev, STGM_READ, &ps)) && ps != nullptr) {
+        MA_PROPVARIANT v;
+        ma_PropVariantInit(&v);
+        if (SUCCEEDED(ma_IPropertyStore_GetValue(ps, &PAPA_PKEY_ExclAllow, &v))) { allow = pv_flag(v); ma_PropVariantClear(ctx, &v); }
+        ma_PropVariantInit(&v);
+        if (SUCCEEDED(ma_IPropertyStore_GetValue(ps, &PAPA_PKEY_ExclPrio, &v))) { prio = pv_flag(v); ma_PropVariantClear(ctx, &v); }
+        ma_IAudioClient* ac = nullptr;
+        if (SUCCEEDED(ma_IMMDevice_Activate(dev, &MA_IID_IAudioClient, CLSCTX_ALL, NULL, (void**)&ac)) && ac != nullptr) {
+            ma_PropVariantInit(&v);
+            if (SUCCEEDED(ma_IPropertyStore_GetValue(ps, &MA_PKEY_AudioEngine_DeviceFormat, &v))) {
+                if (v.vt == MA_VT_BLOB && v.blob.pBlobData != nullptr)
+                    fmt_hr = (int)ma_IAudioClient_IsFormatSupported(ac, MA_AUDCLNT_SHAREMODE_EXCLUSIVE, (MA_WAVEFORMATEX*)v.blob.pBlobData, NULL);
+                ma_PropVariantClear(ctx, &v);
+            }
+            ma_IAudioClient_Release(ac);
+        }
+        ma_IPropertyStore_Release(ps);
+    }
+    ma_IMMDevice_Release(dev);
+#else
+    (void)ctx; (void)id;
+#endif
+}
+
+// 把那兩個勾打開（等於在控制台勾起來；Windows 預設就是勾著的）。回傳 Windows 的回答（HRESULT，>=0＝成功）。
+// Windows 規定要「系統管理員」才能改：權限不夠會回 E_ACCESSDENIED，畫面那邊會改用系統管理員小幫手再試一次。
+static int excl_allow(ma_context* ctx, const ma_device_id* id) {
+#if defined(MA_HAS_WASAPI)
+    if (ctx == nullptr || ctx->backend != ma_backend_wasapi || id == nullptr) return (int)E_NOTIMPL;
+    ComScope com(ctx);
+    ma_IMMDevice* dev = nullptr;
+    if (ma_context_get_MMDevice__wasapi(ctx, ma_device_type_capture, id, &dev) != MA_SUCCESS || dev == nullptr)
+        return (int)HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    ma_IPropertyStore* ps = nullptr;
+    HRESULT hr = ma_IMMDevice_OpenPropertyStore(dev, STGM_READWRITE, &ps);
+    if (SUCCEEDED(hr) && ps != nullptr) {
+        const PROPERTYKEY* keys[2] = {&PAPA_PKEY_ExclAllow, &PAPA_PKEY_ExclPrio};
+        for (int i = 0; i < 2 && SUCCEEDED(hr); i++) {
+            MA_PROPVARIANT cur;
+            ma_PropVariantInit(&cur);
+            WORD vt = VT_UI4;                                   // 原本存的是什麼型別就用什麼型別寫回去（一般是數字 1／0）
+            if (SUCCEEDED(ma_IPropertyStore_GetValue(ps, keys[i], &cur))) {
+                if (cur.vt == VT_BOOL || cur.vt == VT_I4 || cur.vt == VT_UI1) vt = cur.vt;
+                const bool already = pv_flag(cur) == 1;
+                ma_PropVariantClear(ctx, &cur);
+                if (already) continue;                          // 本來就勾著：不用動
+            }
+            MA_PROPVARIANT v;
+            ma_PropVariantInit(&v);
+            v.vt = vt;
+            if (vt == VT_BOOL) { short t = -1; std::memcpy(v.pad, &t, sizeof t); }   // VARIANT_TRUE
+            else if (vt == VT_UI1) v.pad[0] = 1;
+            else { ULONG one = 1; std::memcpy(v.pad, &one, sizeof one); }
+            const HRESULT h = ma_IPropertyStore_SetValue(ps, keys[i], &v);
+            if (FAILED(h) && i == 0) hr = h;                    // 「允許獨佔」一定要成功；「優先」改不了就算了
+        }
+        if (SUCCEEDED(hr)) hr = ma_IPropertyStore_Commit(ps);
+        ma_IPropertyStore_Release(ps);
+    }
+    ma_IMMDevice_Release(dev);
+    return (int)hr;
+#else
+    (void)ctx; (void)id;
+    return -1;
+#endif
+}
+
 struct Ring {
     static constexpr double KP = 1e-5;     // 緩衝多 1 個樣本 → 速度差多少
     static constexpr double MAXR = 0.005;  // 速度最多差 0.5%（只有時脈差很多時才會用到）
@@ -245,6 +347,10 @@ struct Engine {
     // Windows 實際給的節奏（畫面上顯示「獨佔／快速共用／一般共用 每幾 ms」用）
     double in_per_ms = 0, in_min_ms = 0, in_rate = 0, mon_per_ms = 0, mon_min_ms = 0, mon_rate = 0;
     int in_excl_err = 0, mon_excl_err = 0;        // 獨佔沒成功的原因（miniaudio 的錯誤碼；0＝沒試或成功）
+    // 獨佔沒成功時問 Windows 的結果：「允許獨佔」「獨佔優先」兩個勾（1／0／-1 問不到）＋試獨佔的原始回答
+    int in_ex_allow = -1, in_ex_prio = -1, in_ex_hr = 0, mon_ex_allow = -1, mon_ex_prio = -1, mon_ex_hr = 0;
+    ma_device_id in_id{}, mon_id{};               // 這次開的麥克風、耳機是哪一個（幫忙打開獨佔時用）
+    bool in_id_ok = false, mon_id_ok = false;
     double mon_lat = 0.5;  // 耳機延遲：0＝最低延遲（可能偶爾啵）～1＝最穩（只影響不同聲卡時的耳機）
     double g_monbgm = 1;   // 只有耳機裡的伴奏大小（方便抓節拍），直播和錄音不變
     double g_monrv = 1;    // 只有耳機裡的混響大小（混響會拖拍，可以自己聽小一點），直播和錄音不變
@@ -732,6 +838,10 @@ struct Engine {
 
         // 同一張聲卡嗎？用名稱括號裡的硬體名比較（例：「五星級的 (Tenlamp G3 SoundCard)」）
         sep_mode = force_sep || hw_key(cp[in_idx].name) != hw_key(pb[mon_idx].name);
+        in_id = cp[in_idx].id; in_id_ok = true;
+        mon_id = pb[mon_idx].id; mon_id_ok = true;
+        in_ex_allow = in_ex_prio = mon_ex_allow = mon_ex_prio = -1; in_ex_hr = mon_ex_hr = 0;
+        in_excl_err = mon_excl_err = 0;
         mon_ring_l.clear(); mon_ring_r.clear();
         mon_target = (size_t)block * 2; mon_underruns = 0;
         if (sep_mode) {
@@ -748,6 +858,7 @@ struct Engine {
             ma_result rm = ma_device_init(&ctx, &m, &mon_dev);
             mon_excl_on = mex && rm == MA_SUCCESS;
             mon_excl_err = (mex && rm != MA_SUCCESS) ? (int)rm : 0;
+            if (mon_excl_err) excl_probe(&ctx, &mon_id, mon_ex_allow, mon_ex_prio, mon_ex_hr);   // 問 Windows 為什麼不給
             if (rm != MA_SUCCESS && mex) { m.playback.shareMode = ma_share_mode_shared; rm = ma_device_init(&ctx, &m, &mon_dev); }
             if (rm != MA_SUCCESS) { last_error = std::string("開啟耳機失敗：") + ma_result_description(rm); return -3; }
             mon_on = true;
@@ -764,6 +875,7 @@ struct Engine {
             ma_result r = ma_device_init(&ctx, &c, &main_dev);
             in_excl_on = iex && r == MA_SUCCESS;
             in_excl_err = (iex && r != MA_SUCCESS) ? (int)r : 0;
+            if (in_excl_err) excl_probe(&ctx, &in_id, in_ex_allow, in_ex_prio, in_ex_hr);       // 問 Windows 為什麼不給
             if (r != MA_SUCCESS && iex) { c.capture.shareMode = ma_share_mode_shared; r = ma_device_init(&ctx, &c, &main_dev); }
             if (r != MA_SUCCESS) { last_error = std::string("開啟麥克風失敗：") + ma_result_description(r); ma_device_uninit(&mon_dev); mon_on = false; return -3; }
             main_on = true;
@@ -910,6 +1022,43 @@ PAPA_API int papa_start(int in_idx, int mon_idx, int out_idx, int bgm_idx, int b
     return E().start(in_idx, mon_idx, out_idx, bgm_idx, block, window_ms, exclusive);
 }
 PAPA_API void papa_stop() { E().stop(); }
+
+// 獨佔：這次開的麥克風（which=0）／耳機（1）的 Windows 裝置代號（UTF-8，給系統管理員小幫手用）
+PAPA_API int papa_dev_endpoint_id(int which, char* out, int cap) {
+    if (out == nullptr || cap <= 0) return -1;
+    out[0] = 0;
+#if defined(MA_HAS_WASAPI)
+    Engine& e = E();
+    if (!e.ctx_ok || e.ctx.backend != ma_backend_wasapi) return -1;
+    if (!(which == 0 ? e.in_id_ok : e.mon_id_ok)) return -1;
+    const ma_device_id& id = which == 0 ? e.in_id : e.mon_id;
+    const int n = WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)id.wasapi, -1, out, cap, NULL, NULL);
+    return n > 0 ? 0 : -1;
+#else
+    (void)which;
+    return -1;
+#endif
+}
+// 幫忙打開這次開的麥克風（0）／耳機（1）在 Windows 的「允許獨佔」「獨佔優先」（回傳 HRESULT，>=0＝成功）
+PAPA_API int papa_excl_allow(int which) {
+    Engine& e = E();
+    if (!(which == 0 ? e.in_id_ok : e.mon_id_ok) || !e.init_ctx()) return -1;
+    return excl_allow(&e.ctx, which == 0 ? &e.in_id : &e.mon_id);
+}
+// 系統管理員小幫手用：直接給裝置代號
+PAPA_API int papa_excl_allow_id(const char* utf8_id) {
+#if defined(MA_HAS_WASAPI)
+    Engine& e = E();
+    if (utf8_id == nullptr || !e.init_ctx()) return -1;
+    ma_device_id id{};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8_id, -1, (LPWSTR)id.wasapi, (int)(sizeof(id.wasapi) / sizeof(id.wasapi[0])));
+    if (n <= 0) return (int)E_INVALIDARG;
+    return excl_allow(&e.ctx, &id);
+#else
+    (void)utf8_id;
+    return -1;
+#endif
+}
 PAPA_API int papa_running() { return E().running ? 1 : 0; }
 PAPA_API void papa_set(const char* key, double v) { E().set(key, v); }
 
@@ -948,6 +1097,8 @@ PAPA_API void papa_status(double* o) {
     o[29] = e.in_per_ms; o[30] = e.in_min_ms; o[31] = e.in_rate;            // 🎤 Windows 實際：每幾 ms、驅動共用最快幾 ms、格式 Hz
     o[32] = e.mon_per_ms; o[33] = e.mon_min_ms; o[34] = e.mon_rate;         // 🎧 同上
     o[35] = e.in_excl_err; o[36] = e.mon_excl_err;                          // 獨佔沒成功的原因（錯誤碼）
+    o[37] = e.in_ex_allow; o[38] = e.in_ex_prio; o[39] = e.in_ex_hr;        // 🎤 Windows 的「允許獨佔」「獨佔優先」、試獨佔的回答
+    o[40] = e.mon_ex_allow; o[41] = e.mon_ex_prio; o[42] = e.mon_ex_hr;     // 🎧 同上
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 

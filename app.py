@@ -5,6 +5,7 @@ import collections
 import datetime
 import json
 import os
+import sys
 import traceback
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -648,8 +649,58 @@ class App:
                 Tip(lb, tip)
             return sc
 
+        # ---- 聲音管道：每一條是哪個裝置＋音量＋跳動波形（放最上面，一眼就知道哪條線接哪裡）
+        pipe, ph = card(wrap, "🔌 聲音管道")
+        self.pipe_card = pipe
+        Tip(ph.head, "麥克風＝你唱的　耳機＝你自己聽的　直播＝送去直播 App 的（虛擬線）　伴奏＝電腦放的歌")
+        box = tk.Frame(pipe, bg=C_CARD)
+        box.pack(fill="x", pady=(2, 0))
+        box.columnconfigure(1, weight=1)
+        self.cb_in = self._row(box, 0, "🎙 麥克風", self.dev_in, self.g_in, 200, C_CYAN, "inp")
+        self.cb_mon = self._row(box, 1, "🎧 耳機", self.dev_mon, self.g_mon, 100, C_GREEN, "mon")   # 耳機只能調小：聽到的＝錄到的
+        self.cb_out = self._row(box, 2, "📡 直播", self.dev_out, self.g_out, 150, C_PINK, "out")
+        self.cb_bgm = self._row(box, 3, "🎵 伴奏", self.dev_bgm, self.g_bgm, 150, C_YELLOW, "bgm")
+        # 耳機延遲＋獨佔：只在麥克風、耳機不同聲卡時有用（同一張卡是一條線在跑，用不到就不顯示）
+        self.lat_hold = tk.Frame(pipe, bg=C_CARD)
+        self.lat_hold.pack(fill="x")
+        self.lat_row = lr = tk.Frame(self.lat_hold, bg=C_CARD)
+        lr.grid(row=0, column=0, sticky="w", pady=(4, 0))
+        self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
+        self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
+        ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=110,
+                  command=lambda v: self.apply_live()).pack(side="left", padx=(4, 2))
+        self.label(lr, "最穩", 8, C_SUB).pack(side="left")
+        b = self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8)
+        b.config(pady=0, padx=4)
+        b.pack(side="left", padx=(4, 0))
+        # 勾選框放在數字前面：右邊的延遲數字長短會變，勾選框才不會跟著跑來跑去
+        tk.Checkbutton(lr, text="🎧 耳機獨佔", variable=self.mon_excl, command=self.on_mon_excl,
+                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
+                       font=(FONT, 8), bd=0).pack(side="left", padx=(10, 0))
+        tk.Checkbutton(lr, text="🎤 麥克風獨佔", variable=self.in_excl, command=self.on_in_excl,
+                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
+                       font=(FONT, 8), bd=0).pack(side="left", padx=(6, 0))
+        self._lat_shown = None
+        # 獨佔被 Windows 關掉時：一鍵請 PAPA 幫忙打開（平常不出現）
+        self.excl_hold = tk.Frame(pipe, bg=C_CARD)
+        self.excl_hold.pack(fill="x")
+        self.excl_fix_row = fr = tk.Frame(self.excl_hold, bg=C_DEEP, padx=6, pady=3)
+        self.lbl_excl_fix = self.label(fr, "", 8, C_YELLOW, True, anchor="w", justify="left", wraplength=580)
+        self.lbl_excl_fix.pack(side="left", fill="x", expand=True)
+        self.btn_excl_fix = self.button(fr, "🔓 幫我打開", self.fix_exclusive, color=C_ACCENT, fg="white", size=9)
+        self.btn_excl_fix.config(pady=1, padx=8)
+        self.btn_excl_fix.pack(side="right", padx=(6, 0))
+        self._excl_fix_shown = False
+        self._excl_asked, self._excl_tried = set(), set()     # 問過／幫忙改過的裝置（這次開著 PAPA 不重複）
+        self._excl_busy = self._excl_fixed = False
+        self.lbl_monlat = self.label(pipe, "", 9, C_YELLOW, True, anchor="w")
+        self.lbl_monlat.pack(fill="x", pady=(3, 0))
+        # Windows 實際給的：麥克風、耳機各是獨佔／快速共用／一般共用、每幾 ms，加一句「怎麼不用獨佔也變快」
+        self.lbl_devmode = self.label(pipe, "", 8, C_SUB, anchor="w", justify="left", wraplength=720)
+        self.lbl_devmode.pack(fill="x")
+
         # ---- 左右兩欄（拉桿都短短的，整個視窗可以小一點）
-        cols = tk.Frame(wrap, bg=C_BG)
+        self.cols = cols = tk.Frame(wrap, bg=C_BG)
         cols.pack(fill="x")
         left = tk.Frame(cols, bg=C_BG)
         left.grid(row=0, column=0, sticky="new")
@@ -658,19 +709,10 @@ class App:
         cols.columnconfigure(0, weight=1, uniform="col")
         cols.columnconfigure(1, weight=1, uniform="col")
 
-        # 聲音：四條跳動波形＋伴奏／去人聲＋總音量、耳機伴奏、耳機混響
+        # 聲音：伴奏／去人聲＋試聽＋總音量、耳機伴奏、耳機混響（四條波形在上面的「聲音管道」）
         snd, _ = card(left)
-        wv = tk.Frame(snd, bg=C_CARD)
-        wv.pack(fill="x")
-        for n, (key, name, color) in enumerate((("inp", "麥克風", C_CYAN), ("mon", "耳機", C_GREEN),
-                                                ("out", "直播", C_PINK), ("bgm", "伴奏", C_YELLOW))):
-            r, c = divmod(n, 2)
-            self.label(wv, name, 8, C_SUB, anchor="w", width=5).grid(row=r, column=c * 2, sticky="w")
-            w = Wave(wv, color, w=120, h=18)
-            w.grid(row=r, column=c * 2 + 1, padx=(2, 8), pady=1)
-            setattr(self, "wave_" + key, w)
         br = tk.Frame(snd, bg=C_CARD)
-        br.pack(fill="x", pady=(4, 2))
+        br.pack(fill="x", pady=(0, 2))
         self.btn_bgm = self.button(br, "", self.toggle_bgm, size=9)
         self.btn_bgm.config(pady=2)
         self.btn_bgm.pack(side="left")
@@ -877,54 +919,6 @@ class App:
         self.rec_label = self.label(rc, "還沒錄音", 8, C_SUB, anchor="w", justify="left", wraplength=330)
         self.rec_label.pack(fill="x", pady=(2, 0))
 
-        # ---- 裝置與聲道音量（接好就不用動；預設收起來，沒選好裝置時自動打開）
-        self.dev_open = False
-        self.btn_dev = tk.Button(wrap, text="", command=self.toggle_dev, bg=C_CARD, fg=C_TXT, activebackground=C_CARD,
-                                 activeforeground=C_TXT, relief="flat", font=(FONT, 9, "bold"), cursor="hand2", bd=0, anchor="w",
-                                 padx=8, pady=4)
-        self.btn_dev.pack(fill="x")
-        self.dev_box = box = tk.Frame(wrap, bg=C_CARD, padx=8, pady=6)
-        self.cb_in = self._row(box, 0, "🎙 麥克風", self.dev_in, self.g_in, 200)
-        self.cb_mon = self._row(box, 1, "🎧 耳機", self.dev_mon, self.g_mon, 100)   # 耳機只能調小：聽到的＝錄到的
-        self.cb_out = self._row(box, 2, "📡 直播", self.dev_out, self.g_out, 150)
-        self.cb_bgm = self._row(box, 3, "🎵 伴奏", self.dev_bgm, self.g_bgm, 150)
-        tr = tk.Frame(box, bg=C_CARD)
-        tr.grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
-        lb = self.label(tr, "⏱ 伴奏對齊", 9, C_TXT, True)
-        lb.pack(side="left")
-        Tip(lb, "現在會自動對齊。要手動時：錄一段邊聽邊拉，人聲比伴奏慢＝往右、快＝往左")
-        ttk.Scale(tr, from_=-150, to=150, variable=self.bgm_trim, orient="horizontal", length=120,
-                  command=lambda v: self.on_trim()).pack(side="left", padx=(6, 2))
-        vl = self.label(tr, "", 8, C_SUB, width=7)
-        vl.pack(side="left")
-        self.bgm_trim._fmt = (vl, "{:+.0f} ms")
-        b = self.button(tr, "↺", lambda: (self.bgm_trim.set(0), self.on_trim()), size=8)
-        b.config(pady=0, padx=4)
-        b.pack(side="left")
-        # 耳機延遲＋獨佔：只在麥克風、耳機不同聲卡時有用（同一張卡是一條線在跑，用不到就不顯示）
-        self.lat_row = lr = tk.Frame(box, bg=C_CARD)
-        lr.grid(row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
-        self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
-        self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
-        ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=110,
-                  command=lambda v: self.apply_live()).pack(side="left", padx=(4, 2))
-        self.label(lr, "最穩", 8, C_SUB).pack(side="left")
-        b = self.button(lr, "↺", lambda: (self.g_monlat.set(50), self.apply()), size=8)
-        b.config(pady=0, padx=4)
-        b.pack(side="left", padx=(4, 0))
-        tk.Checkbutton(lr, text="🎧 耳機獨佔", variable=self.mon_excl, command=self.on_mon_excl,
-                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
-                       font=(FONT, 8), bd=0).pack(side="left", padx=(10, 0))
-        tk.Checkbutton(lr, text="🎤 麥克風獨佔", variable=self.in_excl, command=self.on_in_excl,
-                       bg=C_CARD, fg=C_TXT, selectcolor=C_DEEP, activebackground=C_CARD, activeforeground=C_TXT,
-                       font=(FONT, 8), bd=0).pack(side="left", padx=(6, 0))
-        self._lat_shown = None
-        self.lbl_monlat = self.label(box, "", 9, C_YELLOW, True, anchor="w")
-        self.lbl_monlat.grid(row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
-        # Windows 實際給的：麥克風、耳機各是獨佔／快速共用／一般共用、每幾 ms，加一句「怎麼不用獨佔也變快」
-        self.lbl_devmode = self.label(box, "", 8, C_SUB, anchor="w", justify="left", wraplength=720)
-        self.lbl_devmode.grid(row=7, column=0, columnspan=4, sticky="w")
-
         # ---- 進階（預設收起來）
         self.adv_open = False
         self.btn_adv = self.button(wrap, "⚙ 進階設定 ▸", self.toggle_adv, color=C_BG, fg=C_SUB, size=9)
@@ -941,6 +935,20 @@ class App:
         ab.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.button(ab, "重新尋找裝置", lambda: self.refresh_devices(True), size=9).pack(side="left")
         self.button(ab, "❓ 伴奏怎麼接", lambda: messagebox.showinfo("伴奏怎麼接", BGM_HELP), size=9).pack(side="left", padx=(6, 0))
+        # 伴奏對齊：現在會自動對齊，手動微調放這裡（設好就不用動）
+        tr = tk.Frame(self.adv, bg=C_CARD)
+        tr.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        lb = self.label(tr, "⏱ 伴奏對齊", 9, C_TXT, True)
+        lb.pack(side="left")
+        Tip(lb, "現在會自動對齊。要手動時：錄一段邊聽邊拉，人聲比伴奏慢＝往右、快＝往左")
+        ttk.Scale(tr, from_=-150, to=150, variable=self.bgm_trim, orient="horizontal", length=120,
+                  command=lambda v: self.on_trim()).pack(side="left", padx=(6, 2))
+        vl = self.label(tr, "", 8, C_SUB, width=7)
+        vl.pack(side="left")
+        self.bgm_trim._fmt = (vl, "{:+.0f} ms")
+        b = self.button(tr, "↺", lambda: (self.bgm_trim.set(0), self.on_trim()), size=8)
+        b.config(pady=0, padx=4)
+        b.pack(side="left")
         self.st_funcs = self.label(self.adv, "", 8, C_SUB, anchor="w")
         self.st_funcs.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.status = self.label(self.adv, "", 8, C_SUB, justify="left", anchor="w")
@@ -955,9 +963,10 @@ class App:
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab)
         self.refresh_scene_bar()
 
-    def _row(self, box, r, name, dev_var, gain_var, gmax):
+    def _row(self, box, r, name, dev_var, gain_var, gmax, color, key):
+        """聲音管道的一條：名字＋選哪個裝置＋音量＋跳動波形（一眼看出哪條線接哪裡、有沒有聲音）。"""
         self.label(box, name, 9, C_TXT, True, width=7, anchor="w").grid(row=r, column=0, sticky="w", pady=1)
-        cb = ttk.Combobox(box, textvariable=dev_var, state="readonly", width=34)
+        cb = ttk.Combobox(box, textvariable=dev_var, state="readonly", width=30)
         cb.grid(row=r, column=1, sticky="we", padx=4)
         cb.bind("<<ComboboxSelected>>", lambda e: self.on_device_change())
         ttk.Scale(box, from_=0, to=gmax, variable=gain_var, orient="horizontal", length=100,
@@ -965,6 +974,9 @@ class App:
         val = self.label(box, "", 8, C_SUB, width=5)
         val.grid(row=r, column=3)
         gain_var._fmt = (val, "{:.0f}%")
+        wv = Wave(box, color, w=150, h=20)
+        wv.grid(row=r, column=4, padx=(4, 0), pady=1)
+        setattr(self, "wave_" + key, wv)
         return cb
 
     # ---- 收起來／展開的區塊
@@ -983,15 +995,9 @@ class App:
         return bool(a) and a == b
 
     def _refresh_dev_ui(self, auto=False):
-        if not hasattr(self, "btn_dev"):
+        """聲音管道下面那排（耳機延遲＋兩個獨佔）：麥克風、耳機不同聲卡才出現（同一張卡用不到）。"""
+        if not hasattr(self, "lat_row"):
             return
-        if auto and not self.dev_open and (not self.dev_in.get() or not self.dev_mon.get()):
-            self.dev_open = True                       # 還沒選好麥克風／耳機：自動打開讓她選
-        self.btn_dev.config(text=("▾ " if self.dev_open else "▸ ") + "裝置與聲道音量（接好就不用動）")
-        if self.dev_open and not self.dev_box.winfo_manager():
-            self.dev_box.pack(fill="x", after=self.btn_dev)
-        elif not self.dev_open and self.dev_box.winfo_manager():
-            self.dev_box.pack_forget()
         show_lat = not self._same_card()
         if show_lat != self._lat_shown:
             self._lat_shown = show_lat
@@ -1001,10 +1007,8 @@ class App:
                 self.lat_row.grid_remove()
             if getattr(self, "mini", None) is not None and self.mini.shown:
                 self.mini.set_scale(float(self.mini_scale.get()))      # 縮小版重排（耳延那條跟著出現／消失）
-
-    def toggle_dev(self):
-        self.dev_open = not self.dev_open
-        self._refresh_dev_ui()
+        if not show_lat or not getattr(self.eng, "running", False):
+            self._show_excl_fix("")                    # 同一張卡沒有獨佔可以勾／聲音停了：「幫我打開」收起來
 
     def toggle_locks(self):
         self.lock_open = not self.lock_open
@@ -1138,9 +1142,15 @@ class App:
         self._ur_hist = []
         import time
         self._started_at = time.time()
-        self.msg.config(text="運作中。對著麥克風出聲，看「麥克風」那一行有沒有跳動。")
+        self.msg.config(text="運作中。對著麥克風出聲，看「麥克風」那一行有沒有跳動。", fg=C_SUB)
         self._refresh_dev_ui()
         self._excl_tip()
+        if self._excl_fixed:
+            self._excl_fixed = False
+            if not self._excl_state():                  # 幫她打開之後重開：獨佔成功了
+                self.msg.config(text="✅ 幫你打開了：獨佔成功，延遲更低。（直接用這支麥克風／這個耳機孔的其他程式會收不到；"
+                                     "直播 App 走虛擬線不受影響）", fg=C_GREEN)
+        self.root.after(60, self._excl_offer)           # Windows 擋住獨佔：問她一次要不要幫忙打開
 
     # ------------------------------------------------------------ 參數
     # ---- 人聲質感兩組（無效果／效果共用）
@@ -2036,26 +2046,159 @@ class App:
             return ""
         return "（%s）" % self.EXCL_WHY.get(int(code), "錯誤 %d" % int(code))
 
-    def _excl_tip(self):
-        """勾了獨佔但沒成功：告訴她原因和怎麼做（已自動改用一般模式，聲音照常）。"""
+    # Windows 的原始回答（HRESULT）
+    HR_ACCESS = -2147024891          # E_ACCESSDENIED：要系統管理員才能改
+    HR_NOT_ALLOWED = -2004287474     # AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED：沒勾「允許應用程式取得此裝置的獨佔控制」
+    HR_IN_USE = -2004287478          # AUDCLNT_E_DEVICE_IN_USE：別的程式正在用
+    HR_BAD_FORMAT = -2004287480      # AUDCLNT_E_UNSUPPORTED_FORMAT：這張卡現在的格式不能獨佔
+    HR_CANCELLED = 1223              # ERROR_CANCELLED：Windows 問「是否允許」時按了「否」
+
+    def _excl_state(self):
+        """勾了獨佔但沒成功的：[{which 0 麥克風／1 耳機, name, page, err, off, busy, fmt, fixable, dev}]
+        off＝Windows 沒勾「允許獨佔」；busy＝別的程式在用；fixable＝PAPA 可以幫她把 Windows 那兩個勾打開。"""
         e = self.eng
-        if not hasattr(e, "excl_errors") or not getattr(e, "separate", False):
-            return
+        if not hasattr(e, "excl_errors") or not getattr(e, "separate", False) or not getattr(e, "running", False):
+            return []
         ie, me = e.excl_errors
-        tips = []
-        for want, err, name, page in ((self.in_excl.get(), ie, "麥克風", "錄製"), (self.mon_excl.get(), me, "耳機", "播放")):
+        probe = getattr(e, "excl_probe", None) or {}
+        out = []
+        for which, key, want, err, name, page, dev in ((0, "in", self.in_excl.get(), ie, "麥克風", "錄製", self.dev_in.get()),
+                                                       (1, "mon", self.mon_excl.get(), me, "耳機", "播放", self.dev_mon.get())):
             if not (want and err):
                 continue
-            if err == -19:
+            allow, prio, hr = probe.get(key, (-1, -1, 0))
+            off = allow == 0 or hr == self.HR_NOT_ALLOWED
+            busy = not off and (err == -19 or hr == self.HR_IN_USE)
+            fmt = not off and not busy and (hr == self.HR_BAD_FORMAT or (err == -202 and allow == 1 and hr >= 0))
+            out.append(dict(which=which, name=name, page=page, err=err, off=off, busy=busy, fmt=fmt,
+                            fixable=off or (busy and prio == 0), dev=dev))
+        return out
+
+    def _excl_tip(self):
+        """勾了獨佔但沒成功：告訴她原因和怎麼做（已自動改用一般模式，聲音照常）；Windows 擋住的，出現「🔓 幫我打開」。"""
+        items = self._excl_state()
+        tips = []
+        for x in items:
+            name, page = x["name"], x["page"]
+            if x["off"]:
+                tips.append("%s獨佔沒成功：Windows 沒勾這個%s的「允許應用程式取得此裝置的獨佔控制」。"
+                            "按「🔓 幫我打開」，PAPA 會自己改好、自己重開聲音。" % (name, name))
+            elif x["busy"] and x["fixable"]:
+                tips.append("%s獨佔沒成功：有別的程式正在用這個%s，Windows 又沒讓獨佔優先。按「🔓 幫我打開」讓 PAPA 優先"
+                            "（直接用這個%s的其他程式會被擠掉；直播 App 走虛擬線不受影響）。" % (name, name, name))
+            elif x["busy"]:
                 tips.append("%s獨佔沒成功：有別的程式正在用這個%s（例如 LINE、Discord、雷電、瀏覽器、錄音程式，或 Windows「%s」裡這個裝置勾了「聆聽此裝置」）。"
                             "把那個程式關掉或改用別的裝置，再按停止 → 開始。" % (name, name, page))
-            elif err in (-202, -6):
+            elif x["fmt"]:
+                tips.append("%s獨佔沒成功：這張卡現在的格式不能獨佔。控制台「聲音」→「%s」→ 這個裝置按右鍵「內容」→「進階」→"
+                            " 預設格式改成「16 位元, 48000 Hz」或「24 位元, 48000 Hz」，再按停止 → 開始。" % (name, page))
+            elif x["err"] in (-202, -6):
                 tips.append("%s獨佔沒成功：Windows 沒允許獨佔。控制台「聲音」→「%s」→ 對這個裝置按右鍵「內容」→「進階」→"
                             " 勾「允許應用程式取得此裝置的獨佔控制」，再按停止 → 開始。" % (name, page))
             else:
-                tips.append("%s獨佔沒成功%s，已自動改用一般模式（聲音照常）。" % (name, self._excl_why(err)))
+                tips.append("%s獨佔沒成功%s，已自動改用一般模式（聲音照常）。" % (name, self._excl_why(x["err"])))
         if tips:
             self.msg.config(text="⚠ " + "\n⚠ ".join(tips), fg=C_YELLOW)
+        fix = [x for x in items if x["fixable"]]
+        self._show_excl_fix("🔒 Windows 不讓 PAPA 獨佔" + "、".join("%s「%s」" % (x["name"], x["dev"]) for x in fix) if fix else "")
+
+    def _show_excl_fix(self, text):
+        """聲音管道裡那條「🔓 幫我打開」：有字就出現，空字串就收起來。"""
+        if not hasattr(self, "excl_fix_row"):
+            return
+        show = bool(text)
+        if show:
+            self._set_text(self.lbl_excl_fix, text)
+        if show != self._excl_fix_shown:
+            self._excl_fix_shown = show
+            if show:
+                self.excl_fix_row.pack(fill="x", pady=(4, 0))
+            else:
+                self.excl_fix_row.pack_forget()
+
+    def _excl_offer(self):
+        """勾了獨佔、Windows 卻擋住：直接問她要不要讓 PAPA 幫忙打開（同一個裝置，這次開著 PAPA 只問一次）。"""
+        fix = [x for x in self._excl_state() if x["fixable"]]
+        new = [x for x in fix if (x["which"], x["dev"]) not in self._excl_asked]
+        if not new or self._excl_busy:
+            return
+        self._excl_asked.update((x["which"], x["dev"]) for x in new)
+        what = "、".join("%s「%s」" % (x["name"], x["dev"]) for x in new)
+        if messagebox.askyesno("幫你打開獨佔", "Windows 現在不讓 PAPA 獨佔%s。\n\n要讓 PAPA 幫你打開嗎？\n\n"
+                               "（就是幫你勾控制台裡的「允許應用程式取得此裝置的獨佔控制」。Windows 如果跳出「要允許此 App 變更您的裝置嗎？」，"
+                               "按「是」就好；改完 PAPA 會自己重開聲音。）" % what):
+            self.fix_exclusive()
+
+    def fix_exclusive(self):
+        """「🔓 幫我打開」：先自己改（PAPA 有系統管理員權限時直接成功）；不夠權限就開系統管理員小幫手（Windows 會問一次）。
+        改過了還是不行：請她自己勾，並幫她打開 Windows 的聲音設定。"""
+        e = self.eng
+        fix = [x for x in self._excl_state() if x["fixable"]]
+        if not fix or self._excl_busy or not hasattr(e, "allow_exclusive"):
+            return
+        done, need, bad = [], [], []
+        for x in fix:
+            k = (x["which"], x["dev"])
+            if k in self._excl_tried:                 # 改過了還是被擋：換她自己勾
+                bad.append(x)
+                continue
+            self._excl_tried.add(k)
+            try:
+                hr = int(e.allow_exclusive(x["which"]))
+            except Exception:
+                log_error(traceback.format_exc())
+                hr = -1
+            if hr >= 0:
+                done.append(x)
+                continue
+            dev_id = e.endpoint_id(x["which"]) if hr == self.HR_ACCESS else ""
+            if dev_id:
+                need.append((x, dev_id))              # 權限不夠：交給系統管理員小幫手
+            else:
+                bad.append(x)
+        if not need:
+            self._excl_done(bool(done), bad)
+            return
+        self._excl_busy = True
+        self.btn_excl_fix.config(state="disabled")
+        self.msg.config(text="🔓 正在請 Windows 允許…如果跳出「要允許此 App 變更您的裝置嗎？」，請按「是」。", fg=C_YELLOW)
+        res = {}
+
+        def work():
+            res["r"] = run_elevated(["--allow-excl"] + [i for _, i in need])
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if "r" not in res:
+                self.root.after(150, poll)
+                return
+            self._excl_busy = False
+            self.btn_excl_fix.config(state="normal")
+            started, code = res["r"]
+            if not started and code == self.HR_CANCELLED:
+                for x, _ in need:                     # 她按了「否」：下次按「幫我打開」可以再問一次
+                    self._excl_tried.discard((x["which"], x["dev"]))
+                self.msg.config(text="沒有改：Windows 問「是否允許」時按了「否」。要的話再按一次「🔓 幫我打開」。", fg=C_YELLOW)
+                if done:
+                    self._excl_done(True, bad)
+                return
+            ok = started and code == 0
+            self._excl_done(ok or bool(done), bad + ([] if ok else [x for x, _ in need]))
+        self.root.after(150, poll)
+
+    def _excl_done(self, changed, failed):
+        if changed:
+            self._excl_fixed = not failed               # 重開聲音後，獨佔成功就跟她說一聲
+            if self.eng.running:
+                self.restart_engine()                   # 重開才會用新的設定再試一次獨佔
+        if failed:
+            x = failed[0]
+            self.msg.config(text="⚠ %s沒辦法自動打開。請在控制台「聲音」→「%s」→ 這個裝置按右鍵「內容」→「進階」→ 勾「允許應用程式取得此裝置的獨佔控制」"
+                                 "和「獨佔模式應用程式優先」→ 確定，再按停止 → 開始。（已經幫你打開聲音設定了）"
+                                 % ("、".join(f["name"] for f in failed), x["page"]), fg=C_YELLOW)
+            open_sound_panel(x["which"])
 
     def on_in_excl(self):
         self.schedule_save()
@@ -2691,7 +2834,89 @@ def boost_priority():
         pass
 
 
+def run_elevated(args, timeout_ms=60000):
+    """用系統管理員身分再開一個 PAPA（小幫手模式：不開視窗，做完就結束）。
+    回傳 (有沒有開起來, 結束碼或錯誤碼)；Windows 問「是否允許」時按「否」＝(False, 1223)。"""
+    if os.name != "nt":
+        return False, -1
+    import ctypes
+    import subprocess
+    from ctypes import wintypes as wt
+
+    class SEI(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wt.HWND), ("lpVerb", wt.LPCWSTR),
+                    ("lpFile", wt.LPCWSTR), ("lpParameters", wt.LPCWSTR), ("lpDirectory", wt.LPCWSTR),
+                    ("nShow", ctypes.c_int), ("hInstApp", wt.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                    ("lpClass", wt.LPCWSTR), ("hkeyClass", wt.HKEY), ("dwHotKey", wt.DWORD),
+                    ("hIconOrMonitor", wt.HANDLE), ("hProcess", wt.HANDLE)]
+
+    if getattr(sys, "frozen", False):           # 打包好的 PaPaVoiceFx.exe
+        exe, params = sys.executable, subprocess.list2cmdline(list(args))
+    else:                                       # 開發時：python app.py
+        exe, params = sys.executable, subprocess.list2cmdline([os.path.abspath(__file__)] + list(args))
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SEI)]
+    shell32.ShellExecuteExW.restype = wt.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+    kernel32.WaitForSingleObject.restype = wt.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wt.BOOL
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    kernel32.CloseHandle.restype = wt.BOOL
+    sei = SEI()
+    sei.cbSize = ctypes.sizeof(SEI)
+    sei.fMask = 0x00000040 | 0x00000400         # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
+    sei.lpVerb = "runas"
+    sei.lpFile = exe
+    sei.lpParameters = params
+    sei.lpDirectory = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+    sei.nShow = 0                               # SW_HIDE
+    if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+        return False, ctypes.get_last_error()
+    if not sei.hProcess:
+        return True, -1
+    try:
+        kernel32.WaitForSingleObject(sei.hProcess, timeout_ms)
+        code = wt.DWORD(259)                    # 259＝還在跑（等太久）
+        kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+        return True, int(code.value)
+    finally:
+        kernel32.CloseHandle(sei.hProcess)
+
+
+def open_sound_panel(which=0):
+    """打開 Windows 的聲音設定（which 0＝麥克風→「錄製」分頁、1＝耳機→「播放」分頁）。"""
+    if os.name != "nt":
+        return
+    try:
+        import subprocess
+        subprocess.Popen(["control", "mmsys.cpl,,%d" % (1 if which == 0 else 0)])
+    except Exception:
+        log_error(traceback.format_exc())
+
+
+def allow_excl_helper(ids):
+    """系統管理員小幫手（PAPA 用「--allow-excl 裝置代號…」再開一次自己）：
+    幫這些裝置打開 Windows 的「允許獨佔」「獨佔優先」，做完就結束。回傳 0＝都成功、1＝有失敗、2＝不能做。"""
+    if not NATIVE or not ids:
+        return 2
+    bad = 0
+    for dev_id in ids:
+        try:
+            hr = engine.allow_exclusive_id(dev_id)
+        except Exception:
+            log_error(traceback.format_exc())
+            hr = -1
+        if hr < 0:
+            bad += 1
+            log_error("幫忙打開獨佔沒成功：%s（0x%08X）" % (dev_id, hr & 0xFFFFFFFF))
+    return 1 if bad else 0
+
+
 def main():
+    if "--allow-excl" in sys.argv:              # 系統管理員小幫手：不開視窗、不算第二個調音台，改完就結束
+        sys.exit(allow_excl_helper(sys.argv[sys.argv.index("--allow-excl") + 1:]))
     boost_priority()
     srv = already_running()
     if srv is None:

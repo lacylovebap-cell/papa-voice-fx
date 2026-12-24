@@ -102,5 +102,21 @@ _app.TAKE_RAM_MB = _old
 for t in a.takes:
     t["saved"] = True
 a.on_close()
+# 幫忙打開獨佔用的「系統管理員小幫手」：真的用系統管理員身分再開一個 PAPA（不開視窗），給不存在的裝置要回報失敗
+check("小幫手：給不存在的裝置代號 → 回報失敗（不會當掉）", app.allow_excl_helper(["{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"]) == 1)
+if os.name == "nt":
+    import threading as _th
+    _r = {}
+    _t0 = time.time()
+    _w = _th.Thread(target=lambda: _r.setdefault("r", app.run_elevated(
+        ["--allow-excl", "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"], timeout_ms=90000)), daemon=True)
+    _w.start(); _w.join(120)
+    if "r" not in _r:
+        print("SKIP  系統管理員小幫手：這台打包機等太久（沒辦法用系統管理員身分開）")
+    elif not _r["r"][0]:
+        print("SKIP  系統管理員小幫手：這台打包機不能用系統管理員身分開（錯誤 %s）" % _r["r"][1])
+    else:
+        check("系統管理員小幫手：開得起來、做完自己結束、回報失敗（結束碼 1）", _r["r"][1] == 1,
+              "結束碼 %s，%.1f 秒" % (_r["r"][1], time.time() - _t0))
 print("\n全部通過" if not fails else "\n%d 項失敗" % fails)
 sys.exit(1 if fails else 0)

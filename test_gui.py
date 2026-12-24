@@ -297,10 +297,13 @@ a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 # 精簡版面：寬度、收起來的區塊、只在需要時出現的東西
 a.wrap.update_idletasks()
 check("精簡版：整個畫面寬度 ≤ 800（拉桿短、左右兩欄）", a.wrap.winfo_reqwidth() <= 800, "%d px" % a.wrap.winfo_reqwidth())
-_o = a.dev_open
-a.toggle_dev(); root.update()
-check("裝置與聲道音量：點一下展開／收起", a.dev_open != _o and bool(a.dev_box.winfo_manager()) == a.dev_open)
-a.toggle_dev(); root.update()
+_ws = a.wrap.pack_slaves()
+check("聲音管道在主畫面最上面（在左右兩欄上面，不用展開）", a.pipe_card in _ws and _ws.index(a.pipe_card) < _ws.index(a.cols))
+check("聲音管道每一條：名字＋選裝置＋音量＋跳動波形",
+      all(w.winfo_manager() == "grid" for w in (a.cb_in, a.cb_mon, a.cb_out, a.cb_bgm,
+                                                a.wave_inp, a.wave_mon, a.wave_out, a.wave_bgm))
+      and all(str(w.master) == str(a.cb_in.master) for w in (a.wave_inp, a.wave_bgm, a.cb_bgm)))
+check("伴奏對齊放在進階（設好就不用動）", hasattr(a.bgm_trim, "_fmt") and str(a.bgm_trim._fmt[0]).startswith(str(a.adv)))
 check("人聲質感下面一行顯示去齒音、降噪、避讓、去電流聲", all(w in a.btn_locks.cget("text") for w in ("去齒音", "降噪", "避讓", "去電流聲")),
       a.btn_locks.cget("text"))
 a.toggle_locks(); root.update()
@@ -354,8 +357,16 @@ check("模式說明：問不到就空白", a._devmode_text(_FakeDT({"in": (0, 0,
 # 獨佔沒成功：告訴她原因和怎麼做
 class _FakeEx:
     separate, running = True, True
-    def __init__(self, ie, me):
+    def __init__(self, ie, me, probe=None, hr=0, ids=("", "")):
         self.excl_errors = (ie, me)
+        if probe is not None:
+            self.excl_probe = probe
+        self._hr, self._ids, self.allowed = hr, ids, []
+    def allow_exclusive(self, which):
+        self.allowed.append(which)
+        return self._hr
+    def endpoint_id(self, which):
+        return self._ids[which]
 _e0, _ie0, _me0 = a.eng, a.in_excl.get(), a.mon_excl.get()
 a.in_excl.set(1); a.mon_excl.set(1)
 a.eng = _FakeEx(-19, -202); a._excl_tip()
@@ -363,9 +374,61 @@ _m = a.msg.cget("text")
 check("麥克風獨佔沒成功（被別的程式用著）：說要關掉那個程式", "麥克風獨佔沒成功" in _m and "別的程式" in _m and "聆聽此裝置" in _m, _m)
 check("耳機獨佔沒成功（Windows 沒允許）：說要去哪裡勾", "耳機獨佔沒成功" in _m and "允許應用程式取得此裝置的獨佔控制" in _m, _m)
 check("狀態那行也寫原因", a._excl_why(-19) == "（被別的程式用著）" and a._excl_why(0) == "" and "錯誤 -5" in a._excl_why(-5))
+check("原因不是 Windows 擋住：不出現「幫我打開」", not a.excl_fix_row.winfo_manager())
 a.eng = _FakeEx(0, 0); a.msg.config(text="x"); a._excl_tip()
 check("獨佔都成功：不跳說明", a.msg.cget("text") == "x")
-a.eng = _e0; a.in_excl.set(_ie0); a.mon_excl.set(_me0)
+# Windows 沒勾「允許獨佔」：PAPA 幫她打開
+_G3 = "五星级的 (Tenlamp G3 SoundCard)"
+_di0 = a.dev_in.get()
+a.dev_in.set(_G3); a.mon_excl.set(0)
+_rs, _ask, _panel = [], [], []
+_rs0, _ask0, _panel0, _run0 = a.restart_engine, messagebox.askyesno, app.open_sound_panel, app.run_elevated
+a.restart_engine = lambda *x, **k: _rs.append(1)
+app.open_sound_panel = lambda which=0: _panel.append(which)
+messagebox.askyesno = lambda *x, **k: (_ask.append(x), False)[1]
+_off = {"in": (0, 1, a.HR_NOT_ALLOWED), "mon": (-1, -1, 0)}
+a.eng = _FakeEx(-202, 0, _off, hr=0); a._excl_tip(); root.update()
+_m = a.msg.cget("text")
+check("Windows 沒勾允許獨佔：說清楚、出現「🔓 幫我打開」", "幫我打開" in _m and a.excl_fix_row.winfo_manager() == "pack"
+      and _G3 in a.lbl_excl_fix.cget("text"), _m)
+a._excl_offer(); a._excl_offer()
+check("直接問她要不要幫忙打開（同一個裝置只問一次）", len(_ask) == 1 and _G3 in _ask[0][1])
+a.fix_exclusive()
+check("按「幫我打開」：PAPA 自己改好、自己重開聲音", a.eng.allowed == [0] and _rs == [1] and a._excl_fixed)
+a._excl_fixed = False
+a.fix_exclusive()
+check("改過了還是被擋：請她自己勾、幫她打開聲音設定", a.eng.allowed == [0] and _panel == [0]
+      and "允許應用程式取得此裝置的獨佔控制" in a.msg.cget("text") and _rs == [1], a.msg.cget("text"))
+# 權限不夠：交給系統管理員小幫手（Windows 問一次「是」）
+a._excl_tried.clear(); _rs.clear(); _panel.clear()
+_calls = []
+app.run_elevated = lambda args, timeout_ms=60000: (_calls.append(list(args)), (True, 0))[1]
+a.eng = _FakeEx(-202, 0, _off, hr=a.HR_ACCESS, ids=("{0.0.1.00000000}.{g3}", ""))
+a.fix_exclusive()
+for _ in range(60):
+    root.update(); time.sleep(0.01)
+    if not a._excl_busy:
+        break
+check("權限不夠：用系統管理員小幫手改（帶裝置代號）、改完重開聲音",
+      _calls == [["--allow-excl", "{0.0.1.00000000}.{g3}"]] and _rs == [1] and not a._excl_busy, str(_calls))
+a._excl_tried.clear(); _rs.clear()
+app.run_elevated = lambda args, timeout_ms=60000: (False, a.HR_CANCELLED)
+a.fix_exclusive()
+for _ in range(60):
+    root.update(); time.sleep(0.01)
+    if not a._excl_busy:
+        break
+check("Windows 問的時候按「否」：不改、說可以再按一次", "按了「否」" in a.msg.cget("text") and not _rs and not a._excl_tried,
+      a.msg.cget("text"))
+class _Stopped(_FakeEx):
+    running = False
+a.eng = _Stopped(-202, 0, _off); a._refresh_dev_ui(); a._excl_tip(); root.update()
+check("聲音停了：「幫我打開」收起來", not a.excl_fix_row.winfo_manager())
+check("小幫手：沒有原生引擎或沒給裝置就不做", app.allow_excl_helper([]) == 2)
+a.restart_engine, messagebox.askyesno, app.open_sound_panel, app.run_elevated = _rs0, _ask0, _panel0, _run0
+a._excl_asked.clear(); a._excl_tried.clear(); a._excl_fixed = False
+a.dev_in.set(_di0)
+a.eng = _e0; a.in_excl.set(_ie0); a.mon_excl.set(_me0); a._excl_tip()
 a.g_master.set(90); a.apply_live()
 check("拉拉桿：聲音馬上變（畫面晚一點點更新）", abs(a.eng.gains.get("master", -1) - 0.9) < 1e-9 and getattr(a, "_ui_job", None) is not None)
 root.update(); time.sleep(0.08); root.update()
