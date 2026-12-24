@@ -244,6 +244,7 @@ struct Engine {
     bool in_excl = false, in_excl_on = false;     // 🎤 麥克風獨佔：其他程式不能直接用這支麥克風（直播 App 走虛擬線不受影響）
     // Windows 實際給的節奏（畫面上顯示「獨佔／快速共用／一般共用 每幾 ms」用）
     double in_per_ms = 0, in_min_ms = 0, in_rate = 0, mon_per_ms = 0, mon_min_ms = 0, mon_rate = 0;
+    int in_excl_err = 0, mon_excl_err = 0;        // 獨佔沒成功的原因（miniaudio 的錯誤碼；0＝沒試或成功）
     double mon_lat = 0.5;  // 耳機延遲：0＝最低延遲（可能偶爾啵）～1＝最穩（只影響不同聲卡時的耳機）
     double g_monbgm = 1;   // 只有耳機裡的伴奏大小（方便抓節拍），直播和錄音不變
     double g_monrv = 1;    // 只有耳機裡的混響大小（混響會拖拍，可以自己聽小一點），直播和錄音不變
@@ -746,6 +747,7 @@ struct Engine {
             m.dataCallback = mon_cb; m.pUserData = this;
             ma_result rm = ma_device_init(&ctx, &m, &mon_dev);
             mon_excl_on = mex && rm == MA_SUCCESS;
+            mon_excl_err = (mex && rm != MA_SUCCESS) ? (int)rm : 0;
             if (rm != MA_SUCCESS && mex) { m.playback.shareMode = ma_share_mode_shared; rm = ma_device_init(&ctx, &m, &mon_dev); }
             if (rm != MA_SUCCESS) { last_error = std::string("開啟耳機失敗：") + ma_result_description(rm); return -3; }
             mon_on = true;
@@ -761,6 +763,7 @@ struct Engine {
             c.dataCallback = cap_cb; c.pUserData = this;
             ma_result r = ma_device_init(&ctx, &c, &main_dev);
             in_excl_on = iex && r == MA_SUCCESS;
+            in_excl_err = (iex && r != MA_SUCCESS) ? (int)r : 0;
             if (r != MA_SUCCESS && iex) { c.capture.shareMode = ma_share_mode_shared; r = ma_device_init(&ctx, &c, &main_dev); }
             if (r != MA_SUCCESS) { last_error = std::string("開啟麥克風失敗：") + ma_result_description(r); ma_device_uninit(&mon_dev); mon_on = false; return -3; }
             main_on = true;
@@ -944,6 +947,7 @@ PAPA_API void papa_status(double* o) {
     o[28] = (e.sep_mode && e.in_excl_on) ? 1 : 0;                           // 麥克風獨佔有成功
     o[29] = e.in_per_ms; o[30] = e.in_min_ms; o[31] = e.in_rate;            // 🎤 Windows 實際：每幾 ms、驅動共用最快幾 ms、格式 Hz
     o[32] = e.mon_per_ms; o[33] = e.mon_min_ms; o[34] = e.mon_rate;         // 🎧 同上
+    o[35] = e.in_excl_err; o[36] = e.mon_excl_err;                          // 獨佔沒成功的原因（錯誤碼）
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 

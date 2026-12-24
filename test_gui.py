@@ -311,10 +311,15 @@ a.vocal_cut.set(1); a.apply(); root.update()
 check("去人聲打開：細調那排才出現", a.vcut_row.winfo_manager() == "pack")
 a.vocal_cut.set(0); a.apply(); root.update()
 check("去人聲關掉：細調那排收起來", not a.vcut_row.winfo_manager())
-a.preset("electro"); root.update()
+_ap = a.active_preset                          # 測完要還原（後面的測試要用原本的效果）
+if a.active_preset != "electro":
+    a.preset("electro")
+root.update()
 check("電音：上面出現「唱 → 送」", a.pitch_box.winfo_manager() == "pack")
 a.clear_fx(); root.update()
 check("無效果：「唱 → 送」收起來", not a.pitch_box.winfo_manager())
+if _ap:
+    a.preset(_ap)
 check("試聽留在主畫面（原本／直播 App 聽到的／手機外放）", len(a.listen_btns) == 3 and all(b.winfo_manager() for b in a.listen_btns))
 _di, _dm = a.dev_in.get(), a.dev_mon.get()
 a.dev_in.set("Line in at rear panel (Blue) (Realtek High Definition Audio)"); a.dev_mon.set("喇叭 (Realtek High Definition Audio)")
@@ -324,7 +329,7 @@ _t = a._devmode_text(_FakeDT({"in": (10.0, 10.0, 48000), "mon": (10.0, 10.0, 480
 check("同一張卡：「Windows 給的」不會叫你勾麥克風獨佔", "麥克風獨佔" not in _t and "內建驅動" in _t, _t)
 a.mini.show(); root.update()
 check("同一張卡：縮小版沒有耳延", "耳延" not in a.mini.vals and "伴奏" in a.mini.vals)
-a.mini.expand(); root.update()
+a.mini.expand(); root.update(); root.withdraw()
 a.dev_in.set("五星級的 (Tenlamp G3 SoundCard)")
 a._refresh_dev_ui(); root.update()
 check("不同聲卡：耳機延遲、獨佔出現", not a._same_card() and a.lat_row.winfo_manager() == "grid")
@@ -346,6 +351,21 @@ check("模式說明：耳機快速共用 → 不用獨佔也很快", "🎧 快�
 _t = a._devmode_text(_FakeDT({"in": (2.6667, 0, 48000), "mon": (2.6667, 0, 48000)}, mon_ex=True, in_ex=True))
 check("模式說明：兩個都獨佔 → 不用再提示", "🎧 獨佔 2.7 ms" in _t and "→" not in _t, _t)
 check("模式說明：問不到就空白", a._devmode_text(_FakeDT({"in": (0, 0, 0), "mon": (0, 0, 0)})) == "")
+# 獨佔沒成功：告訴她原因和怎麼做
+class _FakeEx:
+    separate, running = True, True
+    def __init__(self, ie, me):
+        self.excl_errors = (ie, me)
+_e0, _ie0, _me0 = a.eng, a.in_excl.get(), a.mon_excl.get()
+a.in_excl.set(1); a.mon_excl.set(1)
+a.eng = _FakeEx(-19, -202); a._excl_tip()
+_m = a.msg.cget("text")
+check("麥克風獨佔沒成功（被別的程式用著）：說要關掉那個程式", "麥克風獨佔沒成功" in _m and "別的程式" in _m and "聆聽此裝置" in _m, _m)
+check("耳機獨佔沒成功（Windows 沒允許）：說要去哪裡勾", "耳機獨佔沒成功" in _m and "允許應用程式取得此裝置的獨佔控制" in _m, _m)
+check("狀態那行也寫原因", a._excl_why(-19) == "（被別的程式用著）" and a._excl_why(0) == "" and "錯誤 -5" in a._excl_why(-5))
+a.eng = _FakeEx(0, 0); a.msg.config(text="x"); a._excl_tip()
+check("獨佔都成功：不跳說明", a.msg.cget("text") == "x")
+a.eng = _e0; a.in_excl.set(_ie0); a.mon_excl.set(_me0)
 a.g_master.set(90); a.apply_live()
 check("拉拉桿：聲音馬上變（畫面晚一點點更新）", abs(a.eng.gains.get("master", -1) - 0.9) < 1e-9 and getattr(a, "_ui_job", None) is not None)
 root.update(); time.sleep(0.08); root.update()

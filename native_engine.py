@@ -235,6 +235,12 @@ class Engine:
         return self._st()[28] > 0.5
 
     @property
+    def excl_errors(self):
+        """獨佔沒成功的原因（麥克風, 耳機）：miniaudio 的錯誤碼，0＝沒試或成功。"""
+        s = self._st()
+        return int(s[35]), int(s[36])
+
+    @property
     def dev_timing(self):
         """Windows 實際給的節奏：{"in": (每幾 ms, 驅動共用最快幾 ms, 格式 Hz), "mon": (…)}；問不到是 0。"""
         s = self._st()

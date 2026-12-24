@@ -1140,6 +1140,7 @@ class App:
         self._started_at = time.time()
         self.msg.config(text="運作中。對著麥克風出聲，看「麥克風」那一行有沒有跳動。")
         self._refresh_dev_ui()
+        self._excl_tip()
 
     # ------------------------------------------------------------ 參數
     # ---- 人聲質感兩組（無效果／效果共用）
@@ -2026,6 +2027,36 @@ class App:
             return ""
         return "Windows 給的：" + "｜".join(parts) + ("　" + hint if hint else "")
 
+    # 獨佔沒成功的原因（miniaudio 錯誤碼 → 白話）
+    EXCL_WHY = {-19: "被別的程式用著", -202: "Windows 沒允許獨佔", -6: "Windows 沒允許獨佔",
+                -200: "這張卡獨佔時不支援這個格式", -2: "這張卡不支援這麼小的緩衝"}
+
+    def _excl_why(self, code):
+        if not code:
+            return ""
+        return "（%s）" % self.EXCL_WHY.get(int(code), "錯誤 %d" % int(code))
+
+    def _excl_tip(self):
+        """勾了獨佔但沒成功：告訴她原因和怎麼做（已自動改用一般模式，聲音照常）。"""
+        e = self.eng
+        if not hasattr(e, "excl_errors") or not getattr(e, "separate", False):
+            return
+        ie, me = e.excl_errors
+        tips = []
+        for want, err, name, page in ((self.in_excl.get(), ie, "麥克風", "錄製"), (self.mon_excl.get(), me, "耳機", "播放")):
+            if not (want and err):
+                continue
+            if err == -19:
+                tips.append("%s獨佔沒成功：有別的程式正在用這個%s（例如 LINE、Discord、雷電、瀏覽器、錄音程式，或 Windows「%s」裡這個裝置勾了「聆聽此裝置」）。"
+                            "把那個程式關掉或改用別的裝置，再按停止 → 開始。" % (name, name, page))
+            elif err in (-202, -6):
+                tips.append("%s獨佔沒成功：Windows 沒允許獨佔。控制台「聲音」→「%s」→ 對這個裝置按右鍵「內容」→「進階」→"
+                            " 勾「允許應用程式取得此裝置的獨佔控制」，再按停止 → 開始。" % (name, page))
+            else:
+                tips.append("%s獨佔沒成功%s，已自動改用一般模式（聲音照常）。" % (name, self._excl_why(err)))
+        if tips:
+            self.msg.config(text="⚠ " + "\n⚠ ".join(tips), fg=C_YELLOW)
+
     def on_in_excl(self):
         self.schedule_save()
         if hasattr(self.eng, "set_engine"):
@@ -2450,10 +2481,11 @@ class App:
                 sep = bool(getattr(e, "separate", False))
                 pops = getattr(e, "mon_underruns", 0) if sep else e.underruns
                 ex = ""
+                errs = getattr(e, "excl_errors", (0, 0))
                 if self.mon_excl.get() and sep:
-                    ex += "・耳機獨佔" if getattr(e, "mon_exclusive", False) else "・耳機獨佔沒成功"
+                    ex += "・耳機獨佔" if getattr(e, "mon_exclusive", False) else "・耳機獨佔沒成功" + self._excl_why(errs[1])
                 if self.in_excl.get() and sep:
-                    ex += "・麥克風獨佔" if getattr(e, "in_exclusive", False) else "・麥克風獨佔沒成功"
+                    ex += "・麥克風獨佔" if getattr(e, "in_exclusive", False) else "・麥克風獨佔沒成功" + self._excl_why(errs[0])
                 bc = getattr(e, "bgm_comp_ms", None)
                 bc = ("｜伴奏延後 %.0f ms 對齊人聲" % bc) if bc else ""      # 短一點：視窗窄時才不會被切掉
                 self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s%s" % (ml, pops, ex, bc))
