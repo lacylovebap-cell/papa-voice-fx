@@ -33,6 +33,8 @@ check("麥克風、耳機有在跳", a.wave_inp.hist[-1] > 0.05 and a.wave_mon.h
       "%.2f %.2f" % (a.wave_inp.hist[-1], a.wave_mon.hist[-1]))
 check("狀態面板顯示唱的音", a.st_in.cget("text") not in ("—", ""), a.st_in.cget("text"))
 check("顯示延遲數字", "延遲" in a.status.cget("text"), a.status.cget("text").replace("\n", " | "))
+check("顯示 Windows 給的模式（麥克風、耳機各每幾 ms）", "Windows 給的" in a.lbl_devmode.cget("text") and "ms" in a.lbl_devmode.cget("text"),
+      a.lbl_devmode.cget("text"))
 a.preset("electro")
 for _ in range(10):
     root.update(); time.sleep(0.05)
@@ -80,6 +82,9 @@ check("開兩層混響後仍正常運作", a.eng.running and a.wave_mon.hist[-1]
 a.play("wet")
 a.toggle()   # 停止
 check("按停止後停止", not a.eng.running)
+for _ in range(5):
+    root.update(); time.sleep(0.05)
+check("停止後不顯示上次的模式", a.lbl_devmode.cget("text") == "" and all(v == 0 for v in a.eng.dev_timing["mon"]))
 check("錄好的段落用 16 位元存（記憶體只要一半）", all(type(t["wet"]).__name__ == "Stem" and t["wet"].q.dtype.name == "int16" for t in a.takes))
 check("還沒存的段落會被記住（關掉前會問）", len(a.unsaved_takes()) == 2)
 import tempfile as _tf

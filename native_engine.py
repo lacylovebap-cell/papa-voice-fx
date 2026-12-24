@@ -182,7 +182,7 @@ class Engine:
     def _st(self):
         now = time.monotonic()
         if self._cache is None or now - self._cache_t > 0.02:
-            a = (_D * 32)()
+            a = (_D * 48)()
             LIB.papa_status(a)
             self._cache = list(a)
             self._cache_t = now
@@ -233,6 +233,12 @@ class Engine:
     @property
     def in_exclusive(self):
         return self._st()[28] > 0.5
+
+    @property
+    def dev_timing(self):
+        """Windows 實際給的節奏：{"in": (每幾 ms, 驅動共用最快幾 ms, 格式 Hz), "mon": (…)}；問不到是 0。"""
+        s = self._st()
+        return {"in": (s[29], s[30], s[31]), "mon": (s[32], s[33], s[34])}
 
     @property
     def mon_latency_ms(self):

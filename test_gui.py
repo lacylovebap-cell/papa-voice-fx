@@ -290,6 +290,23 @@ check("耳機延遲拉桿會送到引擎", abs(a.eng.gains.get("monlat", -1) - 0
 a.g_monlat.set(50); a.apply()
 a.in_excl.set(1); a.on_in_excl(); a.in_excl.set(0); a.on_in_excl()
 check("麥克風獨佔可以勾、取消（沒開始時也不會出錯）", a.in_excl.get() == 0)
+
+
+class _FakeDT:      # 假的引擎：只給「Windows 給的模式」那幾個數字
+    def __init__(self, dt, mon_ex=False, in_ex=False):
+        self.dev_timing, self.mon_exclusive, self.in_exclusive, self.running = dt, mon_ex, in_ex, True
+
+
+_t = a._devmode_text(_FakeDT({"in": (2.6667, 0, 48000), "mon": (10.0, 2.6667, 44100)}, in_ex=True))
+check("模式說明：耳機一般共用、驅動可以更快、格式不是 48000 → 提示改 48000 Hz",
+      "🎤 獨佔 2.7 ms" in _t and "🎧 一般共用 10 ms・44100 Hz" in _t and "改成 48000 Hz" in _t, _t)
+_t = a._devmode_text(_FakeDT({"in": (10.0, 10.0, 48000), "mon": (10.0, 10.0, 48000)}))
+check("模式說明：驅動共用最快 10 ms → 提示換 Windows 內建驅動、麥克風建議勾獨佔", "內建驅動" in _t and "勾🎤麥克風獨佔" in _t, _t)
+_t = a._devmode_text(_FakeDT({"in": (2.6667, 0, 48000), "mon": (2.6667, 2.6667, 48000)}, in_ex=True))
+check("模式說明：耳機快速共用 → 不用獨佔也很快", "🎧 快速共用 2.7 ms" in _t and "不用獨佔也很快" in _t, _t)
+_t = a._devmode_text(_FakeDT({"in": (2.6667, 0, 48000), "mon": (2.6667, 0, 48000)}, mon_ex=True, in_ex=True))
+check("模式說明：兩個都獨佔 → 不用再提示", "🎧 獨佔 2.7 ms" in _t and "→" not in _t, _t)
+check("模式說明：問不到就空白", a._devmode_text(_FakeDT({"in": (0, 0, 0), "mon": (0, 0, 0)})) == "")
 a.g_master.set(90); a.apply_live()
 check("拉拉桿：聲音馬上變（畫面晚一點點更新）", abs(a.eng.gains.get("master", -1) - 0.9) < 1e-9 and getattr(a, "_ui_job", None) is not None)
 root.update(); time.sleep(0.08); root.update()

@@ -48,6 +48,40 @@ static std::string hw_key(const char* name) {
 // 新版：緩衝量先平均、速度慢慢改（每秒最多 0.2%，耳朵聽不出來），內插改成三次（高音不會一閃一閃）。
 // 耳機延遲拉桿 → 對時緩衝至少多留多少（樣本）：最快 24（0.5 ms）～最穩 96（2 ms）
 static inline double mon_margin(double ml) { return 24.0 + ml * 72.0; }
+
+// 問 Windows 這個裝置實際怎麼跑（只給畫面看，不影響聲音）：
+//   per_ms＝現在每幾毫秒處理一次、min_ms＝這張卡的驅動「共用」最快能到幾毫秒（0＝問不到）、rate＝Windows 那邊的格式（Hz）
+// 開完裝置後在同一條線上問一次。共用模式要問 Windows（IAudioClient3）；獨佔或不是 Windows 就看裝置自己的節奏。
+static void dev_timing(ma_device* d, bool playback, bool excl, double& per_ms, double& min_ms, double& rate) {
+    per_ms = min_ms = rate = 0;
+    if (d == nullptr) return;
+    const double isr = (double)(playback ? d->playback.internalSampleRate : d->capture.internalSampleRate);
+    const double ip = (double)(playback ? d->playback.internalPeriodSizeInFrames : d->capture.internalPeriodSizeInFrames);
+    rate = isr;
+    if (isr > 0) per_ms = ip * 1000.0 / isr;
+    if (excl) return;
+#if defined(MA_HAS_WASAPI)
+    if (d->pContext == nullptr || d->pContext->backend != ma_backend_wasapi) return;
+    ma_IAudioClient* ac = (ma_IAudioClient*)(playback ? d->wasapi.pAudioClientPlayback : d->wasapi.pAudioClientCapture);
+    if (ac == nullptr) return;
+    ma_IAudioClient3* ac3 = nullptr;
+    if (FAILED(ma_IAudioClient_QueryInterface(ac, &MA_IID_IAudioClient3, (void**)&ac3)) || ac3 == nullptr) return;
+    MA_WAVEFORMATEX* pf = nullptr;
+    ma_uint32 cur = 0;
+    if (SUCCEEDED(ma_IAudioClient3_GetCurrentSharedModeEnginePeriod(ac3, &pf, &cur)) && pf != nullptr) {
+        const double r = (double)pf->nSamplesPerSec;
+        if (r > 0 && cur > 0) {
+            rate = r;
+            per_ms = cur * 1000.0 / r;
+            ma_uint32 def = 0, fund = 0, mn = 0, mx = 0;
+            if (SUCCEEDED(ma_IAudioClient3_GetSharedModeEnginePeriod(ac3, pf, &def, &fund, &mn, &mx)) && mn > 0)
+                min_ms = mn * 1000.0 / r;
+        }
+        ma_CoTaskMemFree(d->pContext, pf);
+    }
+    ma_IAudioClient3_Release(ac3);
+#endif
+}
 struct Ring {
     static constexpr double KP = 1e-5;     // 緩衝多 1 個樣本 → 速度差多少
     static constexpr double MAXR = 0.005;  // 速度最多差 0.5%（只有時脈差很多時才會用到）
@@ -208,6 +242,8 @@ struct Engine {
     std::atomic<double> an_bal{0.0}, an_corr{0.0};
     bool mon_excl = false, mon_excl_on = false;   // 🎧 耳機獨佔：其他程式不能用這個耳機孔，換最低延遲
     bool in_excl = false, in_excl_on = false;     // 🎤 麥克風獨佔：其他程式不能直接用這支麥克風（直播 App 走虛擬線不受影響）
+    // Windows 實際給的節奏（畫面上顯示「獨佔／快速共用／一般共用 每幾 ms」用）
+    double in_per_ms = 0, in_min_ms = 0, in_rate = 0, mon_per_ms = 0, mon_min_ms = 0, mon_rate = 0;
     double mon_lat = 0.5;  // 耳機延遲：0＝最低延遲（可能偶爾啵）～1＝最穩（只影響不同聲卡時的耳機）
     double g_monbgm = 1;   // 只有耳機裡的伴奏大小（方便抓節拍），直播和錄音不變
     double g_monrv = 1;    // 只有耳機裡的混響大小（混響會拖拍，可以自己聽小一點），直播和錄音不變
@@ -728,6 +764,8 @@ struct Engine {
             if (r != MA_SUCCESS && iex) { c.capture.shareMode = ma_share_mode_shared; r = ma_device_init(&ctx, &c, &main_dev); }
             if (r != MA_SUCCESS) { last_error = std::string("開啟麥克風失敗：") + ma_result_description(r); ma_device_uninit(&mon_dev); mon_on = false; return -3; }
             main_on = true;
+            dev_timing(&mon_dev, true, mon_excl_on, mon_per_ms, mon_min_ms, mon_rate);
+            dev_timing(&main_dev, false, in_excl_on, in_per_ms, in_min_ms, in_rate);
         } else {
         // 收音＋耳機（同一條線）
         ma_device_config c = ma_device_config_init(ma_device_type_duplex);
@@ -751,6 +789,9 @@ struct Engine {
         }
         if (r != MA_SUCCESS) { last_error = std::string("開啟麥克風／耳機失敗：") + ma_result_description(r); return -3; }
         main_on = true;
+        const bool dex = c.playback.shareMode == ma_share_mode_exclusive;
+        dev_timing(&main_dev, true, dex, mon_per_ms, mon_min_ms, mon_rate);
+        dev_timing(&main_dev, false, dex, in_per_ms, in_min_ms, in_rate);
         }
 
         // 直播（CABLE）
@@ -818,6 +859,7 @@ struct Engine {
         if (mon_on) { ma_device_uninit(&mon_dev); mon_on = false; }
         if (cable_on) { ma_device_uninit(&cable_dev); cable_on = false; }
         if (was_rec) rec_len = rec_n;   // 錄到一半停掉：已經錄的保留（程式可以拿去存）；聲音那條線都停了才算長度
+        in_per_ms = in_min_ms = in_rate = mon_per_ms = mon_min_ms = mon_rate = 0;
         lv_inp = lv_mon = lv_out = lv_bgm = 0;
     }
 
@@ -900,6 +942,8 @@ PAPA_API void papa_status(double* o) {
     o[26] = (e.sep_mode && e.mon_excl_on) ? 1 : 0;                          // 耳機獨佔有成功
     o[27] = (double)e.bgm_comp * 1000.0 / SR;                               // 伴奏自動延後多少（對齊人聲）
     o[28] = (e.sep_mode && e.in_excl_on) ? 1 : 0;                           // 麥克風獨佔有成功
+    o[29] = e.in_per_ms; o[30] = e.in_min_ms; o[31] = e.in_rate;            // 🎤 Windows 實際：每幾 ms、驅動共用最快幾 ms、格式 Hz
+    o[32] = e.mon_per_ms; o[33] = e.mon_min_ms; o[34] = e.mon_rate;         // 🎧 同上
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 

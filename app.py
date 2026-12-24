@@ -625,8 +625,10 @@ class App:
         vl.pack(side="left")
         self.g_monbgm._fmt = (vl, "{:.0f}%")
         self.button(mr, "↺", lambda: (self.g_monbgm.set(100), self.apply()), size=8).pack(side="left")
-        lr = tk.Frame(box, bg=C_CARD)
-        lr.grid(row=10, column=1, columnspan=4, sticky="w", pady=(4, 0))
+        lrw = tk.Frame(box, bg=C_CARD)               # 兩行：上面拉桿＋勾選、下面「Windows 給的模式」
+        lrw.grid(row=10, column=1, columnspan=4, sticky="w", pady=(4, 0))
+        lr = tk.Frame(lrw, bg=C_CARD)
+        lr.pack(side="top", anchor="w")
         self.label(lr, "⏱ 耳機延遲", 9, C_GREEN, True).pack(side="left")
         self.label(lr, "最快", 8, C_SUB).pack(side="left", padx=(6, 0))
         ttk.Scale(lr, from_=0, to=100, variable=self.g_monlat, orient="horizontal", length=140,
@@ -642,6 +644,9 @@ class App:
                        font=(FONT, 8), bd=0).pack(side="left", padx=(6, 0))
         self.lbl_monlat = self.label(lr, "", 9, C_YELLOW, True)
         self.lbl_monlat.pack(side="left", padx=(10, 0))
+        # Windows 實際給的：麥克風、耳機各是獨佔／快速共用／一般共用、每幾 ms，加一句「怎麼不用獨佔也變快」
+        self.lbl_devmode = self.label(lrw, "", 8, C_SUB)
+        self.lbl_devmode.pack(side="top", anchor="w", padx=(2, 0))
         # 🎤 去人聲細調：強度、原唱位置、自動找、位置偵測
         vr = tk.Frame(box, bg=C_CARD)
         vr.grid(row=11, column=1, columnspan=4, sticky="w", pady=(4, 0))
@@ -1830,6 +1835,40 @@ class App:
         if self.eng.running:                        # 要重新開一次耳機才會生效
             self.restart_engine()
 
+    @staticmethod
+    def _ms(v):
+        return ("%.1f" % v).rstrip("0").rstrip(".")
+
+    def _devmode_text(self, e):
+        """Windows 實際給的模式：🎤／🎧 是獨佔、快速共用還是一般共用、每幾 ms；再加一句耳機怎麼不用獨佔也變快。問不到就空白。"""
+        dt = getattr(e, "dev_timing", None)
+        if not dt or not getattr(e, "running", False):
+            return ""
+        parts, hint = [], ""
+        for key, icon, excl in (("in", "🎤", bool(getattr(e, "in_exclusive", False))),
+                                ("mon", "🎧", bool(getattr(e, "mon_exclusive", False)))):
+            per, mn, rate = dt.get(key, (0, 0, 0))
+            if per <= 0:
+                continue
+            kind = "獨佔" if excl else ("快速共用" if per < 9.5 else "一般共用")
+            t = "%s %s %s ms" % (icon, kind, self._ms(per))
+            if rate and abs(rate - 48000) > 1:
+                t += "・%d Hz" % round(rate)
+            if key == "in" and not excl and per >= 9.5:
+                t += "（勾🎤麥克風獨佔可再快）"
+            parts.append(t)
+            if key == "mon" and not excl:
+                if per < 9.5:
+                    hint = "→ 耳機不用獨佔也很快"
+                elif 0 < mn < 9.5:
+                    hint = ("→ 把耳機的格式改成 48000 Hz，不用獨佔也能變快" if rate and abs(rate - 48000) > 1
+                            else "→ 這張卡最快可到 %s ms，這次沒拿到，重開調音台再看看" % self._ms(mn))
+                elif mn >= 9.5:
+                    hint = "→ 這個驅動共用最快就是 %s ms；要不獨佔又快，得換 Windows 內建驅動" % self._ms(mn)
+        if not parts:
+            return ""
+        return "Windows 給的：" + "｜".join(parts) + ("　" + hint if hint else "")
+
     def on_in_excl(self):
         self.schedule_save()
         if hasattr(self.eng, "set_engine"):
@@ -2224,6 +2263,8 @@ class App:
             else:
                 for w, t in ((self.st_in, "—"), (self.st_out, "—"), (self.st_diff, "（沒有聲音）"), (self.st_key, "")):
                     self._set_text(w, t)
+        if not run and hasattr(self, "lbl_devmode"):
+            self._set_text(self.lbl_devmode, "")          # 停了就不顯示上次的模式
         if run:
             bk = e.backing
             bmsg = ""
@@ -2246,6 +2287,7 @@ class App:
                 bc = getattr(e, "bgm_comp_ms", None)
                 bc = ("｜伴奏延後 %.0f ms 對齊人聲" % bc) if bc else ""      # 短一點：視窗窄時才不會被切掉
                 self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s%s" % (ml, pops, ex, bc))
+                self._set_text(self.lbl_devmode, self._devmode_text(e))
             self._set_text(self.status, "%s\n耳機聽自己的延遲：約 %.0f ms\n直播那條自動緩衝：%.0f ms（不影響耳機）\n耳機爆音次數：%d%s%s"
                                % (mode, ml, e.cable_target / engine.SR * 1000, e.underruns, bstat, bmsg))
             self.auto_protect()

@@ -165,6 +165,8 @@ u0 = e.mon_underruns          # 剛開始時緩衝自己調整大小，會斷幾
 time.sleep(3.0); e._cache = None
 check("不同聲卡模式：穩定後耳機緩衝很少再斷", e.mon_underruns - u0 <= 2, "開始時 %d 次，之後 3 秒多 %d 次" % (u0, e.mon_underruns - u0))
 check("不同聲卡模式：延遲有算進耳機緩衝", e.latency_ms > 3, "%.1f ms" % e.latency_ms)
+_dt = e.dev_timing
+check("問得到麥克風、耳機實際每幾 ms、格式", all(_dt[k][0] > 0.5 and abs(_dt[k][2] - 48000) < 1 for k in ("in", "mon")), str(_dt))
 # 耳機延遲拉桿：拉到「最穩」緩衝多、拉到「最快」緩衝少
 ne.LIB.papa_set(b"g_monlat", 1.0); time.sleep(4.0); e._cache = None
 slow = e.mon_latency_ms; u_slow = e.mon_underruns
