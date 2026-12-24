@@ -2244,7 +2244,7 @@ class App:
                 if self.in_excl.get() and sep:
                     ex += "・麥克風獨佔" if getattr(e, "in_exclusive", False) else "・麥克風獨佔沒成功"
                 bc = getattr(e, "bgm_comp_ms", None)
-                bc = ("｜錄音／直播伴奏自動延後 %.0f ms 對齊人聲" % bc) if bc else ""
+                bc = ("｜伴奏延後 %.0f ms 對齊人聲" % bc) if bc else ""      # 短一點：視窗窄時才不會被切掉
                 self._set_text(self.lbl_monlat, "嘴巴→耳朵 約 %.0f ms（啵 %d 次）%s%s" % (ml, pops, ex, bc))
             self._set_text(self.status, "%s\n耳機聽自己的延遲：約 %.0f ms\n直播那條自動緩衝：%.0f ms（不影響耳機）\n耳機爆音次數：%d%s%s"
                                % (mode, ml, e.cable_target / engine.SR * 1000, e.underruns, bstat, bmsg))
