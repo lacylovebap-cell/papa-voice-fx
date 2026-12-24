@@ -48,6 +48,7 @@ LIB.papa_rec_copy.argtypes = [_I, ctypes.POINTER(ctypes.c_float), _I]
 LIB.papa_rec_copy.restype = _I
 LIB.papa_rec_len.restype = _I
 LIB.papa_rec_prepare.argtypes = []
+LIB.papa_rec_free.argtypes = []
 LIB.papa_rec_done_len.restype = _I
 LIB.papa_rec_done_copy.argtypes = [_I, ctypes.POINTER(ctypes.c_float), _I]
 LIB.papa_rec_done_copy.restype = _I
@@ -364,7 +365,7 @@ class Engine:
 
     def _rec(self, which):
         n = LIB.papa_rec_len()
-        buf = np.zeros(max(n, 1), np.float32)
+        buf = np.empty(max(n, 1), np.float32)
         k = LIB.papa_rec_copy({"wet": 0, "dry": 1, "voice": 2, "bgm": 3}[which], buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), n)
         return buf[:k]
 
@@ -387,12 +388,16 @@ class Engine:
 
     def get_recording(self, which):
         """取出最近一次錄音：'wet' 直播混音／'dry' 原聲／'voice' 處理後人聲／'bgm' 伴奏。"""
-        return self._rec(which).copy()
+        return self._rec(which)          # _rec 每次都是新的一份，不用再複製
+
+    def release_recording(self):
+        """錄音已經放進清單：引擎裡的錄音緩衝放掉（下次按錄音才再配）。"""
+        LIB.papa_rec_free()
+        self._cache = None
 
     def play_array(self, arr):
         """在耳機播放任意一段聲音（暫存清單用）。"""
         a = np.ascontiguousarray(np.asarray(arr, np.float32))
-        self._play_keep = a
         ok = LIB.papa_play_buffer(a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), len(a)) == 1
         self._cache = None
         return ok

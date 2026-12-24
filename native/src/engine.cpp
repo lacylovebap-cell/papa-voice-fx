@@ -267,6 +267,7 @@ struct Engine {
     std::mutex rec_m;
     size_t rec_len = 0;
     std::vector<float> play_buf;
+    std::mutex play_m;          // 換播放內容時鎖住，聲音那條線不會讀到正在換掉的記憶體
     std::atomic<bool> playing{false};
     size_t play_pos = 0;
     int play_which = 0;
@@ -480,7 +481,7 @@ struct Engine {
         if (cable_on) cable_ring.write(tmp_out.data(), frames);
 
         // 錄音（錄直播出去的聲音＋原聲）
-        if (recording.load()) {
+        if (recording.load() && rec_wet.size() >= rec_max) {
             size_t n0 = rec_n.load();
             size_t k = std::min((size_t)frames, rec_max - std::min(rec_max, n0));
             for (size_t i = 0; i < k; i++) {
@@ -506,14 +507,20 @@ struct Engine {
 
         // 耳機
         double* mon = d_mon.data();
-        if (playing.load()) {
+        bool pl_on = playing.load();
+        std::unique_lock<std::mutex> pl(play_m, std::defer_lock);
+        if (pl_on && pl.try_lock()) {
             // 回放＝存檔的聲音（耳機音量最多 100%，不會比存出來的檔案大聲）
             double g_play = std::min(g_mon, 1.0);
+            bool on = playing.load();
             for (int i = 0; i < frames; i++) {
-                mon[i] = play_pos < play_buf.size() ? play_buf[play_pos] * g_play : 0.0;
+                mon[i] = on && play_pos < play_buf.size() ? play_buf[play_pos] * g_play : 0.0;
                 play_pos++;
             }
-            if (play_pos >= play_buf.size()) playing.store(false);
+            if (on && play_pos >= play_buf.size()) playing.store(false);
+            pl.unlock();
+        } else if (pl_on) {
+            for (int i = 0; i < frames; i++) mon[i] = 0.0;      // 剛好在換播放的那一段：先靜音一下，不讀到換掉的記憶體
         } else {
             // 耳機＝和直播／錄音完全一樣的混音（一樣的人聲、伴奏、總音量），耳機音量只能調小
             double gm = std::min(g_mon, 1.0);
@@ -655,8 +662,10 @@ struct Engine {
         bgm_target = (size_t)block * 3; bgm_in_max = 0; bgm_underruns = 0;
         bgm_fifo.assign((size_t)SR, 0.0); bgm_fifo_len = 0;
         xruns = 0; errors = 0;
-        rec_wet.assign(rec_max, 0.f); rec_dry.assign(rec_max, 0.f);
-        rec_voice.assign(rec_max, 0.f); rec_bgm.assign(rec_max, 0.f);
+        {   // 錄音緩衝等按「錄音」才配（以前一開始就佔 230 MB）
+            std::lock_guard<std::mutex> g(rec_m);
+            free_rec();
+        }
         ensure(8192);
         fx->t1.resize(8192); fx->t2.resize(8192);
 
@@ -769,6 +778,12 @@ struct Engine {
         return 0;
     }
 
+    void free_rec() {      // 要先鎖 rec_m、而且沒在錄音
+        std::vector<float>().swap(rec_wet); std::vector<float>().swap(rec_dry);
+        std::vector<float>().swap(rec_voice); std::vector<float>().swap(rec_bgm);
+        rec_len = 0; rec_n = 0;
+    }
+
     void stop() {
         running = false;
         recording = false;
@@ -860,10 +875,22 @@ PAPA_API void papa_status(double* o) {
     o[23] = (e.lat_fixed + (e.sep_mode ? e.mon_fill : 0.0)) * 1000.0 / SR;   // 耳機現在的延遲（嘴巴→耳朵，估計）
 }
 
-PAPA_API void papa_rec_start() { Engine& e = E(); e.playing = false; e.rec_n = 0; e.recording = true; }
-PAPA_API double papa_rec_stop() {
-    Engine& e = E(); e.recording = false; e.rec_len = e.rec_n;
+PAPA_API void papa_rec_start() {
+    Engine& e = E();
+    e.playing = false;
     std::lock_guard<std::mutex> g(e.rec_m);
+    e.recording = false;
+    if (e.rec_wet.size() != e.rec_max) {     // 在程式這邊配記憶體（不在聲音那條線上）
+        e.rec_wet.assign(e.rec_max, 0.f); e.rec_dry.assign(e.rec_max, 0.f);
+        e.rec_voice.assign(e.rec_max, 0.f); e.rec_bgm.assign(e.rec_max, 0.f);
+    }
+    e.rec_n = 0;
+    e.recording = true;
+}
+PAPA_API double papa_rec_stop() {
+    Engine& e = E();
+    std::lock_guard<std::mutex> g(e.rec_m);     // 先鎖：剛好錄滿 5 分鐘換組時，長度不會對到另一組
+    e.recording = false; e.rec_len = e.rec_n;
     if (!e.done_ready.load()) {     // 備用的那組用不到了：放掉記憶體
         std::vector<float>().swap(e.sp_wet); std::vector<float>().swap(e.sp_dry);
         std::vector<float>().swap(e.sp_voice); std::vector<float>().swap(e.sp_bgm); e.spare_ok.store(false);
@@ -876,19 +903,27 @@ PAPA_API int papa_rec_has() { return E().rec_len > 0 ? 1 : 0; }
 PAPA_API int papa_play(int which) {
     Engine& e = E();
     if (!e.running || e.rec_len == 0) return 0;
+    std::lock_guard<std::mutex> g(e.play_m);
     e.playing = false;
     const std::vector<float>& s = which == 0 ? e.rec_wet : e.rec_dry;
+    if (s.size() < e.rec_len) return 0;
     e.play_buf.assign(s.begin(), s.begin() + e.rec_len);
     e.play_pos = 0;
     e.playing = true;
     return 1;
 }
-PAPA_API void papa_play_stop() { E().playing = false; }
+PAPA_API void papa_play_stop() {
+    Engine& e = E();
+    std::lock_guard<std::mutex> g(e.play_m);
+    e.playing = false;
+    std::vector<float>().swap(e.play_buf);       // 播完就放掉記憶體
+}
 
 // 播放任意一段（暫存清單裡的某一段錄音）
 PAPA_API int papa_play_buffer(const float* data, int n) {
     Engine& e = E();
     if (!e.running || n <= 0) return 0;
+    std::lock_guard<std::mutex> g(e.play_m);
     e.playing = false;
     e.play_buf.assign(data, data + n);
     e.play_pos = 0;
@@ -900,11 +935,19 @@ PAPA_API int papa_play_buffer(const float* data, int n) {
 PAPA_API int papa_rec_copy(int which, float* out, int cap) {
     Engine& e = E();
     const std::vector<float>& s = which == 0 ? e.rec_wet : which == 1 ? e.rec_dry : which == 2 ? e.rec_voice : e.rec_bgm;
-    int n = (int)std::min<size_t>(e.rec_len, (size_t)cap);
-    std::memcpy(out, s.data(), sizeof(float) * n);
+    int n = (int)std::min<size_t>(std::min(e.rec_len, s.size()), (size_t)cap);
+    if (n > 0) std::memcpy(out, s.data(), sizeof(float) * n);
     return n;
 }
 PAPA_API int papa_rec_len() { return (int)E().rec_len; }
+// 錄音已經拿去放進清單：把引擎裡的錄音緩衝放掉
+PAPA_API void papa_rec_free() {
+    Engine& e = E();
+    std::lock_guard<std::mutex> g(e.rec_m);
+    if (e.recording.load()) return;
+    { std::lock_guard<std::mutex> p(e.play_m); e.playing = false; }
+    e.free_rec();
+}
 // 錄很久：先準備好備用的一組（在程式這邊配記憶體，不在聲音那條線上做）
 PAPA_API void papa_rec_prepare() {
     Engine& e = E();

@@ -9,6 +9,7 @@ import traceback
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
+import takes as takestore
 import updater
 from mini import MiniWindow
 
@@ -263,7 +264,9 @@ class App:
         self._replay_job = None
         self.active_preset = None
         self._init_vars()
+        self.store = takestore.TakeStore(takestore.default_root(APP))   # 錄音清單存硬碟，不佔記憶體
         self._build()
+        self._recover_takes()
         self.refresh_devices()
         self.apply()
         self.setup_hotkeys()
@@ -902,14 +905,14 @@ class App:
     def on_device_change(self):
         self.schedule_save()
         if self.eng.running:
-            self.eng.stop()
-            self.start_engine(self.ultra.get())
+            self._restart_engine(self.ultra.get())
 
     def toggle(self):
         if self.eng.running:
+            kept = self._finish_rec("（按停止時還在錄）") if self.eng.recording else None
             self.eng.stop()
             self.btn_start.config(text="▶ 開始")
-            self.msg.config(text="已停止。")
+            self.msg.config(text="已停止。" + ("錄到一半的那段已經放進錄音清單。" if kept else ""))
             return
         self.start_engine(self.ultra.get())
 
@@ -1775,8 +1778,7 @@ class App:
         self.msg.config(text=("🎧 耳機獨佔開：耳機孔只給調音台用（其他程式從這個耳機孔不會有聲音），延遲最低。"
                               if self.mon_excl.get() else "🎧 耳機獨佔關：其他程式也可以用這個耳機孔了。"), fg=C_SUB)
         if self.eng.running:                        # 要重新開一次耳機才會生效
-            self.eng.stop()
-            self.start_engine(self.ultra.get())
+            self._restart_engine(self.ultra.get())
 
     def _vpos_text(self):
         p = getattr(self.eng, "bgm_vocal_pos", None)
@@ -1864,32 +1866,83 @@ class App:
             messagebox.showinfo("錄音", "請先按「開始」。")
             return
         if self.eng.recording:
-            self._take_rollover()                          # 錄超過 5 分鐘：前面錄滿的那段先放進清單
-            secs = self.eng.stop_recording()
-            self.btn_rec.config(text="● 錄音", bg=C_BTN, activebackground=C_BTN)
-            wet, dry = self.eng.get_recording("wet"), self.eng.get_recording("dry")
-            if wet is None or len(wet) == 0:
+            name = self._finish_rec()
+            if name is None:
                 self.rec_label.config(text="沒有錄到聲音")
-                return
-            voice, bgm = self.eng.get_recording("voice"), self.eng.get_recording("bgm")
-            name = self._add_take(dict(wet=wet, dry=dry, voice=voice, bgm=bgm), secs)
-            self.rec_label.config(text="已暫存「%s」，可以再錄下一段" % name.split("　")[0])
+            else:
+                self.rec_label.config(text="已暫存「%s」，可以再錄下一段" % name.split("　")[0])
         else:
             if self.eng.playing:
                 self.eng.stop_play()
             self.eng.start_recording()
-            self.btn_rec.config(text="■ 停止錄音", bg="#d9534f", activebackground="#d9534f")
+            self._rec_ui(True)
 
-    def _add_take(self, d, secs, cont=False):
+    def _rec_ui(self, on):
+        if on:
+            self.btn_rec.config(text="■ 停止錄音", bg="#d9534f", activebackground="#d9534f")
+        else:
+            self.btn_rec.config(text="● 錄音", bg=C_BTN, activebackground=C_BTN)
+
+    def _finish_rec(self, note="", keep=False):
+        """把正在錄的那段收進清單。停止錄音、按停止、重新連線、關掉調音台前都先做，錄到一半的不會不見。"""
+        if not self.eng.recording:
+            return None
+        self._take_rollover()                          # 錄超過 5 分鐘：前面錄滿的那段先放進清單
+        secs = self.eng.stop_recording()
+        self._rec_ui(False)
+        wet = self.eng.get_recording("wet")
+        if wet is None or len(wet) == 0:
+            return None
+        d = dict(wet=wet, dry=self.eng.get_recording("dry"), voice=self.eng.get_recording("voice"),
+                 bgm=self.eng.get_recording("bgm"))
+        if hasattr(self.eng, "release_recording"):
+            self.eng.release_recording()               # 引擎裡的錄音緩衝放掉（約 230 MB），下次錄才再配
+        return self._add_take(d, secs, note=note, keep=keep)
+
+    def _add_take(self, d, secs, cont=False, note="", keep=False):
         self._take_no += 1
         name = "第 %d 段　%s　%s%s" % (self._take_no, datetime.datetime.now().strftime("%H:%M:%S"), fmt_time(secs),
-                                     "（滿 5 分鐘自動接下一段）" if cont else "")
-        self.takes.append(dict(name=name, wet=d["wet"], dry=d["dry"], voice=d.get("voice"), bgm=d.get("bgm"), secs=secs,
-                               trim=float(self.bgm_trim.get())))
-        if len(self.takes) > 30:                       # 最多暫存 30 段，太舊的自動移除
-            self.takes.pop(0)
+                                     "（滿 5 分鐘自動接下一段）" if cont else note)
+        meta = dict(name=name, secs=secs, trim=float(self.bgm_trim.get()))
+        store = getattr(self, "store", None)
+        if store is not None:
+            t = store.add(dict(wet=d["wet"], dry=d.get("dry"), voice=d.get("voice"), bgm=d.get("bgm")), meta)
+            t.keep = keep
+        else:
+            t = dict(meta, wet=d["wet"], dry=d.get("dry"), voice=d.get("voice"), bgm=d.get("bgm"))
+        self.takes.append(t)
+        while len(self.takes) > 30:                    # 最多暫存 30 段，太舊的自動移除
+            old = self.takes.pop(0)
+            if store is not None:
+                store.remove(old)
         self.refresh_takes(select=len(self.takes) - 1)
         return name
+
+    def _recover_takes(self):
+        """上次程式沒正常關掉（或關掉時還在錄）：把還沒存的錄音找回來放進清單。"""
+        try:
+            found = self.store.recover()
+        except Exception:
+            log_error(traceback.format_exc())
+            return
+        if not found:
+            return
+        for t in found:
+            dict.__setitem__(t, "name", "（上次沒存）" + str(t.get("name", "")))
+        self.takes = found + self.takes
+        self.refresh_takes(select=len(self.takes) - 1)
+        self.rec_label.config(text="找回 %d 段上次還沒存的錄音（清單上標「上次沒存」），要留的記得按「💾 存檔」。" % len(found))
+
+    def _restart_engine(self, ultra):
+        """重新連線（換裝置、調緩衝、耳機獨佔）：錄音中就先把這段收好，連好後接著錄下一段。"""
+        was = self.eng.running and self.eng.recording
+        if was:
+            self._finish_rec("（重新連線，接下一段）")
+        self.eng.stop()
+        self.start_engine(ultra)
+        if was and self.eng.running:
+            self.eng.start_recording()
+            self._rec_ui(True)
 
     def _take_rollover(self):
         """錄滿 5 分鐘時引擎會無縫接著錄：把錄滿的那段拿出來放進清單。"""
@@ -2038,7 +2091,10 @@ class App:
             return
         if self.eng.playing:
             self.eng.stop_play()
-        name = self.takes.pop(i)["name"]
+        t = self.takes.pop(i)
+        name = t["name"]
+        if getattr(self, "store", None) is not None:
+            self.store.remove(t)
         self.refresh_takes(select=min(i, len(self.takes) - 1) if self.takes else None)
         self.rec_label.config(text="已刪除「%s」" % name.split("　")[0])
 
@@ -2175,8 +2231,7 @@ class App:
             self.block_now *= 2
             if self.ultra.get():
                 self.ultra.set(0)
-            self.eng.stop()
-            self.start_engine(0)
+            self._restart_engine(0)
             self.msg.config(text="耳機那條來不及處理，已調整緩衝（%d）。如果常出現，請關掉其他吃電腦資源的程式。" % self.block_now)
 
     # ---- 一鍵更新
@@ -2252,7 +2307,13 @@ class App:
             if self.mini.shown:
                 self.mini_geo.set("+%d+%d" % (self.mini.win.winfo_x(), self.mini.win.winfo_y()))
             self.save_settings()
+            if self.eng.running and self.eng.recording:
+                self._finish_rec("（關掉時還在錄）", keep=True)     # 下次打開找得回來
             self.eng.stop()
+            if getattr(self, "store", None) is not None:
+                self.store.close(self.takes)
+        except Exception:
+            log_error(traceback.format_exc())
         finally:
             self.root.destroy()
 

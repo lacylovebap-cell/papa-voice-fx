@@ -361,6 +361,11 @@ class Engine:
         d = self.rec_data.get(which)
         return None if d is None else d.copy()
 
+    def release_recording(self):
+        """錄音已經放進清單：放掉這邊留的那份。"""
+        if not self.recording:
+            self.rec_data = {"wet": None, "dry": None}
+
     def play_array(self, arr):
         if not self.running:
             return False

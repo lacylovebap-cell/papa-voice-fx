@@ -82,6 +82,21 @@ check("取出錄音（暫存用）", len(take) == len(wet))
 check("播放暫存的某一段", e.play_array(take[:24000]) and e.playing)
 time.sleep(0.8)
 check("那一段播完自動停", not e.playing)
+# 播放中一直換位置（拉進度條、改對齊）：不會當掉，聲音照常
+long = np.tile(take, 8)
+for k in range(300):
+    e.play_array(long[(k * 997) % 24000:])
+    if k % 50 == 0:
+        time.sleep(0.01)
+time.sleep(0.2)
+e._cache = None
+check("播放中連續換 300 次位置不會當掉", e.running and e.playing and e._st()[12] == 0)
+e.stop_play()
+# 錄音放進清單後，引擎裡的錄音緩衝放掉；下次錄音照常
+e.release_recording()
+check("放掉錄音緩衝後長度歸零", ne.LIB.papa_rec_len() == 0 and not e.has_recording())
+e.start_recording(); time.sleep(0.4); s2 = e.stop_recording()
+check("放掉後再錄一段照常", 0.25 < s2 < 0.6 and len(e.get_recording("wet")) == int(round(s2 * 48000)), "%.2f s" % s2)
 
 # 停止、再開（不同緩衝大小）
 for blk in (64, 256, 512):

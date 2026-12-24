@@ -34,6 +34,7 @@ jobs:
           python test_dsp.py; if ($LASTEXITCODE -ne 0) { throw "test_dsp.py 有失敗" }
           python test_engine.py; if ($LASTEXITCODE -ne 0) { throw "test_engine.py 有失敗" }
           python test_updater.py; if ($LASTEXITCODE -ne 0) { throw "test_updater.py 有失敗" }
+          python test_takes.py; if ($LASTEXITCODE -ne 0) { throw "test_takes.py 有失敗" }
           $env:PAPA_FORCE_PY="1"; python test_gui.py; $code = $LASTEXITCODE; $env:PAPA_FORCE_PY=""
           if ($code -ne 0) { throw "test_gui.py 有失敗" }
           python test_gui_native.py

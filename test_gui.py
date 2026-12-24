@@ -1,6 +1,8 @@
 """介面冒煙測試（需要 tkinter；在 Windows 打包機上執行）。"""
 import json
 import sys
+import os, tempfile
+os.environ["PAPA_TAKES_DIR"] = tempfile.mkdtemp(prefix="papa_takes_")   # 錄音清單用測試自己的資料夾
 import tkinter as tk
 from tkinter import messagebox
 import app
