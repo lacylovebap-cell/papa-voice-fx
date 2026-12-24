@@ -420,6 +420,9 @@ for _ in range(60):
         break
 check("Windows 問的時候按「否」：不改、說可以再按一次", "按了「否」" in a.msg.cget("text") and not _rs and not a._excl_tried,
       a.msg.cget("text"))
+a.eng = _FakeEx(-202, 0, {"in": (1, 1, a.HR_BAD_FORMAT), "mon": (-1, -1, 0)}); a._excl_tip(); root.update()
+check("這張卡的驅動不給獨佔：說不是她設定錯、不叫她按「幫我打開」",
+      "不是你設定錯" in a.msg.cget("text") and not a.excl_fix_row.winfo_manager(), a.msg.cget("text"))
 class _Stopped(_FakeEx):
     running = False
 a.eng = _Stopped(-202, 0, _off); a._refresh_dev_ui(); a._excl_tip(); root.update()

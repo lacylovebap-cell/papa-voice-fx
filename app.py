@@ -2038,7 +2038,7 @@ class App:
         return "Windows 給的：" + "｜".join(parts) + ("　" + hint if hint else "")
 
     # 獨佔沒成功的原因（miniaudio 錯誤碼 → 白話）
-    EXCL_WHY = {-19: "被別的程式用著", -202: "Windows 沒允許獨佔", -6: "Windows 沒允許獨佔",
+    EXCL_WHY = {-19: "被別的程式用著", -202: "Windows 或這張卡的驅動不給", -6: "Windows 沒允許獨佔",
                 -200: "這張卡獨佔時不支援這個格式", -2: "這張卡不支援這麼小的緩衝"}
 
     def _excl_why(self, code):
@@ -2050,7 +2050,7 @@ class App:
     HR_ACCESS = -2147024891          # E_ACCESSDENIED：要系統管理員才能改
     HR_NOT_ALLOWED = -2004287474     # AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED：沒勾「允許應用程式取得此裝置的獨佔控制」
     HR_IN_USE = -2004287478          # AUDCLNT_E_DEVICE_IN_USE：別的程式正在用
-    HR_BAD_FORMAT = -2004287480      # AUDCLNT_E_UNSUPPORTED_FORMAT：這張卡現在的格式不能獨佔
+    HR_BAD_FORMAT = -2004287480      # AUDCLNT_E_UNSUPPORTED_FORMAT：這個格式不能獨佔（引擎已經自己換過別的格式試了）
     HR_CANCELLED = 1223              # ERROR_CANCELLED：Windows 問「是否允許」時按了「否」
 
     def _excl_state(self):
@@ -2090,8 +2090,8 @@ class App:
                 tips.append("%s獨佔沒成功：有別的程式正在用這個%s（例如 LINE、Discord、雷電、瀏覽器、錄音程式，或 Windows「%s」裡這個裝置勾了「聆聽此裝置」）。"
                             "把那個程式關掉或改用別的裝置，再按停止 → 開始。" % (name, name, page))
             elif x["fmt"]:
-                tips.append("%s獨佔沒成功：這張卡現在的格式不能獨佔。控制台「聲音」→「%s」→ 這個裝置按右鍵「內容」→「進階」→"
-                            " 預設格式改成「16 位元, 48000 Hz」或「24 位元, 48000 Hz」，再按停止 → 開始。" % (name, page))
+                tips.append("%s獨佔沒成功：Windows 有允許，但 PAPA 把常用的格式都試過了，這張卡的驅動都不給獨佔（不是你設定錯）。"
+                            "已自動改用一般模式，聲音照常；「%s獨佔」可以不用勾。" % (name, name))
             elif x["err"] in (-202, -6):
                 tips.append("%s獨佔沒成功：Windows 沒允許獨佔。控制台「聲音」→「%s」→ 對這個裝置按右鍵「內容」→「進階」→"
                             " 勾「允許應用程式取得此裝置的獨佔控制」，再按停止 → 開始。" % (name, page))
@@ -2735,7 +2735,8 @@ class App:
                 path = updater.download(info["url"], prog)
                 self.root.after(0, lambda: self._finish_update(path))
             except Exception as ex:
-                self.root.after(0, lambda: (messagebox.showerror("更新失敗", "下載沒有成功，請再試一次。\n（%s）" % str(ex)[:120]),
+                why = str(ex)[:120]             # 先記下來：離開 except 之後 ex 就不見了
+                self.root.after(0, lambda: (messagebox.showerror("更新失敗", "下載沒有成功，請再試一次。\n（%s）" % why),
                                             self.refresh_scene_bar()))
         threading.Thread(target=work, daemon=True).start()
 

@@ -173,6 +173,18 @@ check("沒有獨佔失敗：不用問 Windows（兩個勾都是「沒問」）",
 check("測試裝置沒有 Windows 裝置代號、也不能改獨佔設定（不會當掉）",
       e.endpoint_id(0) == "" and e.endpoint_id(1) == "" and e.allow_exclusive(0) < 0 and e.allow_exclusive(1) < 0)
 check("小幫手給錯的裝置代號：回報失敗、不會當掉", ne.allow_exclusive_id("{not-a-device}") < 0)
+# 聲卡預設格式不能獨佔時，引擎自己換別的格式試（用假聲卡測；只有 Windows 有獨佔）
+if os.name == "nt":
+    import ctypes as _ct
+    def _xf(*a):
+        n = _ct.c_int(0)
+        return ne.LIB.papa_test_excl_format(*a, _ct.byref(n)), n.value
+    check("獨佔格式：只收 48000／16 位元雙聲道的卡 → 找得到", _xf(48000, 2, 16, 16, 0, 1)[0] == 4800016)
+    check("獨佔格式：只收單聲道 24 位元 → 找得到", _xf(48000, 1, 24, 24, 0, 1)[0] == 4800024)
+    check("獨佔格式：24 位元裝在 32 位元裡 → 找得到、引擎看得懂", _xf(48000, 2, 32, 24, 0, 1)[0] == 4800032)
+    check("獨佔格式：只收 44100、只認舊式表頭 → 找得到", _xf(44100, 2, 16, 16, 1, 1)[0] == 4410016)
+    check("獨佔格式：都不支援 → 說找不到", _xf(22050, 2, 8, 8, 0, 1)[0] == 0)
+    check("獨佔格式：Windows 沒勾允許獨佔 → 問一次就停", _xf(48000, 2, 16, 16, 0, 0) == (0, 1))
 # 耳機延遲拉桿：拉到「最穩」緩衝多、拉到「最快」緩衝少
 ne.LIB.papa_set(b"g_monlat", 1.0); time.sleep(4.0); e._cache = None
 slow = e.mon_latency_ms; u_slow = e.mon_underruns

@@ -23701,6 +23701,71 @@ typedef struct
     ma_device_id id;
 } ma_device_init_internal_data__wasapi;
 
+/*
+PAPA addition (not upstream): when the device's own default format can't be used in exclusive mode, look for another one that can
+(48000 Hz first). Stops as soon as Windows says exclusive mode is switched off for the device. Returns MA_TRUE and fills pWF if found.
+*/
+static ma_bool32 ma_papa_find_exclusive_format__wasapi(ma_IAudioClient* pAudioClient, const MA_WAVEFORMATEX* pHint, MA_WAVEFORMATEXTENSIBLE* pWF)
+{
+    static const ma_uint32 rates[3] = { 48000, 44100, 96000 };
+    static const WORD bits[5][3] = { {24, 24, 0}, {32, 24, 0}, {32, 32, 0}, {16, 16, 0}, {32, 32, 1} };   /* container, valid, is float */
+    WORD channels[3];
+    int iRate, iChannels, iBits, iSimple;
+
+    channels[0] = (pHint->nChannels == 1 || pHint->nChannels == 2) ? pHint->nChannels : 2;
+    channels[1] = (WORD)(3 - channels[0]);
+    channels[2] = pHint->nChannels;     /* More than two channels: some cards only do their full channel count. */
+
+    for (iRate = 0; iRate < 3; iRate += 1) {
+        for (iChannels = 0; iChannels < 3; iChannels += 1) {
+            if (iChannels == 2 && (channels[2] <= 2 || channels[2] > MA_MAX_CHANNELS)) {
+                continue;
+            }
+
+            for (iBits = 0; iBits < 5; iBits += 1) {
+                for (iSimple = 0; iSimple < 2; iSimple += 1) {      /* Extensible first, then the plain old header that some drivers insist on. */
+                    MA_WAVEFORMATEXTENSIBLE wf;
+                    HRESULT hr;
+
+                    if (iSimple == 1 && (channels[iChannels] > 2 || bits[iBits][0] != bits[iBits][1] || bits[iBits][2] != 0)) {
+                        continue;
+                    }
+
+                    MA_ZERO_OBJECT(&wf);
+                    wf.nChannels       = channels[iChannels];
+                    wf.nSamplesPerSec  = rates[iRate];
+                    wf.wBitsPerSample  = bits[iBits][0];
+                    wf.nBlockAlign     = (WORD)(wf.nChannels * wf.wBitsPerSample / 8);
+                    wf.nAvgBytesPerSec = wf.nBlockAlign * wf.nSamplesPerSec;
+                    if (iSimple == 1) {
+                        wf.wFormatTag = WAVE_FORMAT_PCM;
+                        wf.cbSize     = 0;
+                    } else {
+                        ma_channel channelMap[MA_MAX_CHANNELS];
+                        ma_channel_map_init_standard(ma_standard_channel_map_microsoft, channelMap, ma_countof(channelMap), wf.nChannels);
+                        wf.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+                        wf.cbSize     = 22;
+                        wf.Samples.wValidBitsPerSample = bits[iBits][1];
+                        wf.dwChannelMask = ma_channel_map_to_channel_mask__win32(channelMap, wf.nChannels);
+                        wf.SubFormat  = (bits[iBits][2] != 0) ? MA_GUID_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : MA_GUID_KSDATAFORMAT_SUBTYPE_PCM;
+                    }
+
+                    hr = ma_IAudioClient_IsFormatSupported(pAudioClient, MA_AUDCLNT_SHAREMODE_EXCLUSIVE, (MA_WAVEFORMATEX*)&wf, NULL);
+                    if (hr == S_OK) {
+                        MA_COPY_MEMORY(pWF, &wf, sizeof(wf));
+                        return MA_TRUE;
+                    }
+                    if (hr == MA_AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED || hr == MA_AUDCLNT_E_DEVICE_INVALIDATED) {
+                        return MA_FALSE;
+                    }
+                }
+            }
+        }
+    }
+
+    return MA_FALSE;
+}
+
 static ma_result ma_device_init_internal__wasapi(ma_context* pContext, ma_device_type deviceType, const ma_device_id* pDeviceID, ma_device_init_internal_data__wasapi* pData)
 {
     HRESULT hr;
@@ -23781,8 +23846,15 @@ static ma_result ma_device_init_internal__wasapi(ma_context* pContext, ma_device
             if (SUCCEEDED(hr)) {
                 MA_WAVEFORMATEX* pActualFormat = (MA_WAVEFORMATEX*)prop.blob.pBlobData;
                 hr = ma_IAudioClient_IsFormatSupported((ma_IAudioClient*)pData->pAudioClient, MA_AUDCLNT_SHAREMODE_EXCLUSIVE, pActualFormat, NULL);
-                if (SUCCEEDED(hr)) {
+                if (SUCCEEDED(hr) && ma_format_from_WAVEFORMATEX(pActualFormat) != ma_format_unknown) {
                     MA_COPY_MEMORY(&wf, pActualFormat, sizeof(MA_WAVEFORMATEXTENSIBLE));
+                } else if (hr != MA_AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED) {
+                    /* PAPA addition: the default format doesn't work in exclusive mode. Try the other usual ones. */
+                    if (ma_papa_find_exclusive_format__wasapi((ma_IAudioClient*)pData->pAudioClient, pActualFormat, &wf)) {
+                        hr = S_OK;
+                    } else if (SUCCEEDED(hr)) {
+                        hr = MA_AUDCLNT_E_UNSUPPORTED_FORMAT;
+                    }
                 }
 
                 ma_PropVariantClear(pContext, &prop);

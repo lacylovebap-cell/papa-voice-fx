@@ -997,6 +997,40 @@ static Engine& E() { if (!G) G = new Engine(); return *G; }
 PAPA_API void papa_use_null_backend(int on) { E().use_null = on != 0; E().uninit_ctx(); }
 
 // 測試用：兩個裝置名稱是不是同一張聲卡
+// 測試用：假裝一張「只收某一種格式」的聲卡，看找獨佔格式找不找得到（回傳 取樣率*100＋容器位元；0＝找不到；-1＝不是 Windows）
+// allowed=0：假裝 Windows 沒勾「允許獨佔」。simple=1：假裝驅動只認舊式格式表頭。asked＝總共問了幾次
+PAPA_API int papa_test_excl_format(int rate, int channels, int bits, int valid, int simple, int allowed, int* asked) {
+#if defined(MA_HAS_WASAPI)
+    static struct { int rate, ch, bits, valid, simple, allowed, n; } want;
+    want = {rate, channels, bits, valid, simple, allowed, 0};
+    struct Fake {
+        static HRESULT STDMETHODCALLTYPE ask(ma_IAudioClient*, MA_AUDCLNT_SHAREMODE m, const MA_WAVEFORMATEX* f, MA_WAVEFORMATEX**) {
+            want.n++;
+            if (!want.allowed) return MA_AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED;
+            const bool ext = f->wFormatTag == WAVE_FORMAT_EXTENSIBLE;
+            const int v = ext ? ((const MA_WAVEFORMATEXTENSIBLE*)f)->Samples.wValidBitsPerSample : f->wBitsPerSample;
+            const bool ok = m == MA_AUDCLNT_SHAREMODE_EXCLUSIVE && ext == !want.simple && (int)f->nSamplesPerSec == want.rate
+                && f->nChannels == want.ch && f->wBitsPerSample == want.bits && v == want.valid
+                && f->nBlockAlign == want.ch * want.bits / 8 && (int)f->nAvgBytesPerSec == want.rate * want.ch * want.bits / 8;
+            return ok ? S_OK : MA_AUDCLNT_E_UNSUPPORTED_FORMAT;
+        }
+    };
+    ma_IAudioClientVtbl vt{};
+    vt.IsFormatSupported = &Fake::ask;
+    ma_IAudioClient ac{&vt};
+    MA_WAVEFORMATEX hint{};
+    hint.nChannels = 2;
+    MA_WAVEFORMATEXTENSIBLE wf{};
+    const bool found = ma_papa_find_exclusive_format__wasapi(&ac, &hint, &wf) == MA_TRUE;
+    if (asked) *asked = want.n;
+    if (!found) return 0;
+    if (ma_format_from_WAVEFORMATEX((const MA_WAVEFORMATEX*)&wf) == ma_format_unknown) return -2;   // 找到了但引擎看不懂
+    return (int)wf.nSamplesPerSec * 100 + wf.wBitsPerSample;
+#else
+    (void)rate; (void)channels; (void)bits; (void)valid; (void)simple; (void)allowed; if (asked) *asked = 0;
+    return -1;
+#endif
+}
 PAPA_API int papa_test_same_card(const char* a, const char* b) { return hw_key(a) == hw_key(b) ? 1 : 0; }
 
 PAPA_API void papa_rescan() { Engine& e = E(); if (!e.running) e.uninit_ctx(); }
