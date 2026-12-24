@@ -363,7 +363,8 @@ del a.root.after
 del a._tick_body
 check("畫面更新出錯也不會整個停掉（下一次更新照樣排好）", _ok and _sched == [60])
 # 人聲質感：↺ 歸零在標題右邊
-check("↺ 歸零在「人聲質感」標題旁邊", int(a.btn_polish_reset.master.grid_info()["row"]) == 0)
+check("↺ 歸零在「人聲質感」標題旁邊", any("人聲質感" in str(w.cget("text")) for w in a.btn_polish_reset.master.winfo_children()
+                                    if isinstance(w, tk.Label)))
 a.undo_style()
 a.apply_cd_template(ask=False)
 a.save_scene("CD 測試")
