@@ -5,7 +5,8 @@
 - 可以拉視窗邊邊放大縮小（整個等比例放大，字、按鈕、聲波一起變）
 - 試聽：原本／直播／外放
 - 拉桿（每條前後都有 −／＋）：伴奏、耳機伴奏、耳機混響、整體混響；耳機延遲只在麥克風、耳機不同聲卡時出現
-- 效果（兩排）：無效果、說話、修音、電音、電話、答錄機、機器人；和聲、合唱、男聲、娃娃音、老唱片
+- 效果：無效果、說話、修音、電音、電話、答錄機、機器人
+  （和聲、合唱、男聲、娃娃音、老唱片那一排預設不放，視窗才不會變大；要的話在 ⚙ 裡打開）
 - 一鍵：5 個（縮小版自己選要哪 5 個，跟完整版的一鍵按鈕分開）
 - 錄音：小圓鈕，按一下開始、再按一下停止
 """
@@ -236,7 +237,7 @@ class MiniWindow:
             self.vals[name] = (var, vl)
 
         self.fx_btns = {}
-        for line in (MINI_FX, MINI_FX2):
+        for line in (MINI_FX, MINI_FX2) if a.mini_fx2.get() else (MINI_FX,):
             fx = tk.Frame(w, bg=A.C_BG)
             fx.pack(fill="x", padx=2, pady=(0, 1))
             for i, (t, key) in enumerate(line):
@@ -268,6 +269,14 @@ class MiniWindow:
         self.app.apply()
         self.refresh()
 
+    def set_fx2(self, on):
+        """和聲、合唱、男聲、娃娃、唱片那一排要不要放在縮小版。"""
+        self.app.mini_fx2.set(1 if on else 0)
+        if self.shown:
+            self.set_scale(self.k)
+            self._base = (self.win.winfo_reqwidth() / self.k, self.win.winfo_reqheight() / self.k)     # 內容變了：放大縮小用新的大小當基準
+        self.app.schedule_save()
+
     # ---- 一鍵（縮小版自己的 5 個）
     def oc_visible(self):
         try:
@@ -297,15 +306,15 @@ class MiniWindow:
             self.oc_btns[k] = b
 
     def choose_oc(self):
-        """⚙：選縮小版要放哪 5 個一鍵（按一下＝加入／拿掉）。"""
+        """⚙：選縮小版要放哪些一鍵（按一下＝加入／拿掉）、要不要放新效果那一排。"""
         A = self.A
         m = tk.Toplevel(self.win)
-        m.title("縮小版的一鍵")
+        m.title("縮小版要放什麼")
         m.configure(bg=A.C_CARD)
         m.transient(self.win)
         if self.app.mini_pin.get():
             m.attributes("-topmost", True)
-        tk.Label(m, text="按一下＝放上去／拿掉（最多 %d 個）" % MINI_OC_SLOTS, bg=A.C_CARD, fg=A.C_SUB,
+        tk.Label(m, text="一鍵：按一下＝放上去／拿掉（最多 %d 個）" % MINI_OC_SLOTS, bg=A.C_CARD, fg=A.C_SUB,
                  font=self.font()).pack(anchor="w", padx=4, pady=(3, 1))
         g = tk.Frame(m, bg=A.C_CARD)
         g.pack(padx=4, pady=(0, 4))
@@ -328,6 +337,19 @@ class MiniWindow:
             b.grid(row=n // 4, column=n % 4, sticky="ew", padx=1, pady=1)
             btns[k] = b
         paint()
+        tk.Label(m, text="效果：", bg=A.C_CARD, fg=A.C_SUB, font=self.font()).pack(anchor="w", padx=4)
+
+        def tog2():
+            self.set_fx2(not self.app.mini_fx2.get())
+            paint2()
+
+        def paint2():
+            on = bool(self.app.mini_fx2.get())
+            b2.config(bg=A.C_ACCENT if on else A.C_BTN, fg=A.C_DARKTXT if on else A.C_TXT)
+        b2 = self._btn(m, "多放一排：" + "、".join(t for t, _k in MINI_FX2), tog2)
+        b2.pack(anchor="w", padx=5, pady=(0, 5))
+        paint2()
+        self.btn_fx2 = b2
         self.oc_dialog = m
         return m
 

@@ -512,6 +512,7 @@ class App:
         self.g_rvall = self.var("g_rvall", 100, D)          # 整體混響：A／B／C 一起按比例放大縮小（100%＝原樣）
         self.mini_pin = self.var("mini_pin", 1, tk.IntVar)   # 縮小版置頂（永遠在最上面）
         self.mini_geo = self.var("mini_geo", "")             # 縮小版上次的位置
+        self.mini_fx2 = self.var("mini_fx2", 0, tk.IntVar)     # 縮小版要不要多放一排新效果（預設不放，視窗才不會變大）
         self.mini_scale = self.var("mini_scale", 1.15, tk.DoubleVar)  # 縮小版放大幾倍（拉邊邊等比例放大縮小）
         if not self.var("mini_bigger_v1", 0, tk.IntVar).get():          # 第 76 版：縮小版預設大一點點
             if abs(float(self.mini_scale.get()) - 1.0) < 1e-6:
