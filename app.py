@@ -110,7 +110,7 @@ NEUTRAL = dict(FX_BASE)
 
 
 # ttk 的拉桿：抓住鈕的邊邊一動，鈕的中心就會先跳到滑鼠下面（短拉桿一跳就差很多，「修音」會跳好幾格）。
-# 改成記住抓的位置，鈕跟著滑鼠走、不會跳。其他行為（點空的地方走一格）跟原本一樣。
+# 改成從原本的數值開始算：抓住不動＝完全不變，滑鼠走多少鈕就走多少。其他行為（點空的地方走一格）跟原本一樣。
 SCALE_DRAG = r"""
 proc ttk::scale::Press {w x y} {
     variable State
@@ -123,16 +123,20 @@ proc ttk::scale::Press {w x y} {
         *slider {
             set State(dragging) 1
             set State(initial) [$w get]
-            lassign [$w coords] cx cy
-            set State(dx) [expr {$x - $cx}]
-            set State(dy) [expr {$y - $cy}]
+            set State(x0) $x
+            set State(y0) $y
+            lassign [$w coords [$w cget -from]] xa ya
+            lassign [$w coords [$w cget -to]] xb yb
+            set range [expr {double([$w cget -to] - [$w cget -from])}]
+            set State(kx) [expr {$xb != $xa ? $range / ($xb - $xa) : 0.0}]
+            set State(ky) [expr {$yb != $ya ? $range / ($yb - $ya) : 0.0}]
         }
     }
 }
 proc ttk::scale::Drag {w x y} {
     variable State
     if {$State(dragging)} {
-        $w set [$w get [expr {$x - $State(dx)}] [expr {$y - $State(dy)}]]
+        $w set [expr {$State(initial) + ($x - $State(x0)) * $State(kx) + ($y - $State(y0)) * $State(ky)}]
     }
 }
 """

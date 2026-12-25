@@ -139,10 +139,17 @@ for sc_ in scales_in(root.nametowidget(a.nb.tabs()[0])):
     for x in (xs[0] + 1, xs[-1] - 1):
         sc_.event_generate("<ButtonPress-1>", x=x, y=h_ // 2); sc_.event_generate("<B1-Motion>", x=x, y=h_ // 2)
         sc_.event_generate("<ButtonRelease-1>", x=x, y=h_ // 2); root.update()
-        if abs(float(sc_.get()) - v0) > (hi - lo) * 0.02:
+        if abs(float(sc_.get()) - v0) > 1e-6:
             jumped.append((str(sc_), v0, float(sc_.get())))
             sc_.set(v0); root.update()
 check("抓拉桿的左邊、右邊都不會先跳一下（主畫面 %d 條）" % n_sc, n_sc >= 10 and not jumped, str(jumped))
+sc_ = next(s_ for s_ in scales_in(root.nametowidget(a.nb.tabs()[0])) if str(s_.cget("variable")) == str(a.g_rvall)); h_ = sc_.winfo_height()
+sc_.set(100); root.update(); xs = [x for x in range(sc_.winfo_width()) if "slider" in str(sc_.identify(x, h_ // 2))]; got = []
+sc_.event_generate("<ButtonPress-1>", x=xs[-1] - 1, y=h_ // 2)
+for dx in (-400, 0, 400, 0):
+    sc_.event_generate("<B1-Motion>", x=xs[-1] - 1 + dx, y=h_ // 2); got.append(round(float(sc_.get()), 3))
+sc_.event_generate("<ButtonRelease-1>", x=xs[-1] - 1, y=h_ // 2); root.update()
+check("拉到底、拉回來：兩頭都到得了，回到原位數值一樣", got == [0, 100, 200, 100], str(got))
 a.clear_fx()
 
 # ✨ 黃金 EQ
