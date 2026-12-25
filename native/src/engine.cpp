@@ -805,7 +805,7 @@ struct Engine {
         e->lv_bgm_cap.store(pk);
         e->bgm_ring.write(m, frames);
         e->keyf.feed(x, (int)frames);              // 聽伴奏判斷調（自然修音、電音用）
-        e->bgm_key.store(e->keyf.key < 0 ? -1 : e->keyf.key | e->keyf.mask << 8);
+        e->bgm_key.store(e->keyf.use_key() < 0 ? -1 : e->keyf.key | e->keyf.mask << 8);
     }
 
     // ---- 裝置

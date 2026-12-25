@@ -291,6 +291,16 @@ tr = key_of(np.concatenate([song(C, 6), song(C, 4, up=1)]))[2]
 check("聽伴奏：最後一次副歌升 key → 十幾秒內跟上", tr[27] == 0 and tr[-1] == 1 and tr.index(1) - 29 < 14, "花了 %s 秒" % (tr.index(1) - 29 if 1 in tr else "?"))
 tr = key_of(np.concatenate([song(C, 3), np.zeros(SR * 6), song(F, 2)]))[2]
 check("聽伴奏：一首放完停 4 秒以上 → 下一首重新判斷", tr[13] == 0 and tr[-1] == 8 and -1 in tr[15:24])
+def talk(seed, n=20):
+    """像有人講話：音高一直滑、停停頓頓。"""
+    r = np.random.default_rng(seed)
+    t = np.arange(SR * n) / SR
+    f = np.clip(r.uniform(170, 240) + sum(r.uniform(20, 60) * np.sin(2 * np.pi * w * t + r.uniform(0, 6)) for w in r.uniform(.2, 2.2, 4)), 110, 420)
+    return sum(np.sin(2 * np.pi * k * np.cumsum(f) / SR) / k for k in range(1, 12)) * (np.sin(2 * np.pi * r.uniform(2, 3.5) * t) > -.2) * .06
+
+
+bad = [i for i in range(5) if any(k >= 0 for k in key_of(talk(i))[2])] + [k for k in key_of(rng.standard_normal(SR * 15) * .05)[2] if k >= 0]
+check("聽伴奏：講話聲、雜音不會被當成調", not bad, str(bad))
 # ---- 六種修音風格：一種比一種明顯；自然的保留顫音，電的變平
 NAT = dict(mode="natural", key_bgm=0)
 EL = dict(mode="electro", key_bgm=0, strength=1.0, tol=0.0)

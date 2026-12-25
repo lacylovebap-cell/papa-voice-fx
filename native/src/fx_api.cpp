@@ -104,7 +104,7 @@ PAPA_API void papa_fx_shift_state(void* h, double* out) {
     out[2] = (double)fx->tuner.splices;
 }
 
-// 測試用：聽一段伴奏（立體聲交錯）判斷調；out[0]=調（大調，-1 不知道）out[1]=像不像 out[2]=准哪些音。
+// 測試用：聽一段伴奏（立體聲交錯）判斷調；out[0]=調（大調，-1＝不知道，或不像音樂）out[1]=像不像 out[2]=准哪些音。
 // tr 有給的話：每 every 個樣本記一次（調、准哪些音），回傳記了幾次
 PAPA_API int papa_test_key(const float* st, int n, double sr, double* out, double* tr, int trn, int every) {
     KeyFinder* k = new KeyFinder(sr);
@@ -112,9 +112,9 @@ PAPA_API int papa_test_key(const float* st, int n, double sr, double* out, doubl
     if (every <= 0) every = n > 0 ? n : 1;
     for (int i = 0; i < n; i += every) {
         k->feed(st + 2 * i, std::min(every, n - i));
-        if (tr && m < trn) { tr[2 * m] = k->key; tr[2 * m + 1] = k->mask; m++; }
+        if (tr && m < trn) { tr[2 * m] = k->use_key(); tr[2 * m + 1] = k->mask; m++; }
     }
-    out[0] = k->key; out[1] = k->conf; out[2] = k->mask;
+    out[0] = k->use_key(); out[1] = k->conf; out[2] = k->mask;
     delete k;
     return m;
 }
