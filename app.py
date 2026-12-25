@@ -30,24 +30,16 @@ APP = "PaPaVoiceFx"
 NONE = "（不使用）"
 
 # 效果：再按一次同一顆＝關閉。聲卡變音是獨立的鎖，不受效果影響。
-PRESET_NAMES = {"talk": "🗣 說話", "sing": "🎤 自然修音", "electro": "⚡ 電音", "phone": "📞 電話", "machine": "📼 答錄機", "robot": "🤖 機器人",
-                "harmony": "🎶 和聲", "choir": "👥 合唱", "male": "👨 男聲", "doll": "🎀 娃娃音", "vinyl": "💿 老唱片"}
-FX_COLS = 6                              # 效果按鈕一排幾個（兩排剛好 12 個）
-PRESET_SHORT = {"sing": "修音"}          # 主畫面按鈕上的短名字（其他的用原本的名字）
-HOTKEYS = {"talk": "1", "sing": "2", "electro": "3", "phone": "4", "machine": "5", "robot": "7", "harmony": "8", "choir": "9"}
-# 滑鼠移到效果按鈕上／按下去時的一句說明
+PRESET_NAMES = {"talk": "🗣 說話", "sing": "🎤 自然修音", "electro": "⚡ 電音", "phone": "📞 電話", "machine": "📼 答錄機", "robot": "🤖 機器人"}
+HOTKEYS = {"talk": "1", "sing": "2", "electro": "3", "phone": "4", "machine": "5", "robot": "7"}
+# 滑鼠移到效果按鈕上時的一句說明
 FX_TIPS = {
     "talk": "平常聊天、唱歌都可以用",
-    "sing": "自然修音：輕輕把音拉準，聽不出來有修",
-    "electro": "電音：音會卡在準確的位置",
+    "sing": "自然修音：把走音的地方輕輕拉準，聽不出來有修。右邊「修音風格」可以換強度",
+    "electro": "電音：音會卡在準確的位置。右邊「修音風格」可以換強度",
     "phone": "像從電話裡傳出來",
     "machine": "像答錄機的小喇叭",
     "robot": "音高固定，像機器人",
-    "harmony": "和聲：自動聽伴奏的調，在你的聲音上面疊三度（歌剛放的前幾秒還在聽調，不會疊）",
-    "choir": "合唱：變成一群人一起唱，副歌按一下很有氣勢",
-    "male": "男聲：低八度的男生聲音，唱歌一樣在調上，可以自己男女對唱",
-    "doll": "娃娃音：聲音變小變可愛，音高不變，唱歌不會走音",
-    "vinyl": "老唱片：留聲機的音色＋輕輕飄音，唱老歌用（細細的唱片雜音只在你唱的時候有）",
 }
 
 # 電音風格（名稱: 修正速度 ms, Flex-Tune, Humanize, 雙重唱亮度, 金屬共鳴），由弱到強
@@ -67,14 +59,47 @@ AT_REFS = {
     "說唱電感（10／5／10）": (10, 5, 10, 0),
     "電鰻（0／0／0）": (0, 0, 0, 0),
 }
-# 自然修音（Auto-Tune「自然流行」：修正速度 60、Flex 20、Humanize 100）
-NATURAL = (80, 20, 80)       # 修正速度 80 ms、Flex、Humanize（第 77 版：怕怕要力度強一點，參考 Auto-Tune 自然修音 80／30／80）
+# 自然修音系的三種還多兩個數字（修正強度 %、容許誤差 音分）：越後面修得越滿；沒寫的（R&B 以後放在自然修音裡用）＝修滿
+AT_SING = {"自然修音（80／30／80）": (90, 10), "通用型（50／25／50）": (95, 5)}
+AT_SING_FULL = (100, 3)
+NATURAL = AT_REFS["自然修音（80／30／80）"][:3]       # 「自然修音」按鈕的預設：修正速度 ms、Flex、Humanize
+
+# 主畫面「修音風格」選單：怕怕給的六張 Auto-Tune 預設圖（12/25）＋原本的強電、爆電，由最自然排到最電。
+# 名字: (哪個效果, 數值從哪來, 按下去顯示的說明)。圖上的「說唱電感 10／5／10」＝原本的微電、「電鰻 0／0／0」＝原本的電音
+TUNE_STYLES = {
+    "自然修音": ("sing", "自然修音（80／30／80）", "把音輕輕修準，聽不出痕跡；抒情歌、經典歌"),
+    "通用型": ("sing", "通用型（50／25／50）", "音準更穩，還是很自然；大部分的歌都能用"),
+    "流行網感": ("sing", "流行網感（35／25／80）", "修得快又滿，聽起來唱功很好；語音廳很適合"),
+    "R&B 絲滑": ("electro", "R&B 絲滑（20／20／20）", "滑順、有現代感，開始聽得出一點修音；旋律型的歌"),
+    "說唱電感": ("electro", "微電", "明顯聽得到電音，明亮酥麻；快節奏說唱"),
+    "電鰻": ("electro", "電音", "整個都是電"),
+    "強電": ("electro", "強電", "電音＋雙重唱、金屬感"),
+    "爆電（最強）": ("electro", "爆電（最強）", "最電的一種"),
+}
+TUNE_NONE, TUNE_CUSTOM = "選修音風格", "自己調的"
+
+# 黃金 EQ（怕怕給的「万能EQ混音公式」圖，12/25）：放在專屬變聲後面，每一項 0～100%，0＝沒加。一鍵不會動到它。
+# (代號, 名字, 圖上的頻率, 說明)。代號要和 C++ 的 GOLD 一樣（前面加 gq_），絲滑、餘韻除外
+GOLD_ADD = [("grain", "溫暖顆粒", "300–400 Hz", "聲音比較厚、有顆粒感"),
+            ("near", "貼耳", "500 Hz", "小聲的尾音、氣音自動拉近，像靠在耳邊"),
+            ("sweet", "甜點", "1.7–2 kHz", "聲音往前、比較甜"),
+            ("clear", "透亮", "3.5–4.5 kHz", "咬字清楚、亮；遇到ㄘㄙ會自動收回來，不會刺"),
+            ("air", "空氣感", "10–12 kHz", "很高的地方打開，有呼吸感"),
+            ("silk", "絲滑", "", "哪裡突然太尖、太硬就輕輕按住，平常不動"),
+            ("bloom", "餘韻", "", "唱的時候混響退後（字很清楚），一句唱完尾巴才浮上來")]
+GOLD_CUT = [("low", "低切", "100 Hz 以下", "拿掉低低的轟隆聲、噴麥"),
+            ("mud", "去悶", "160–220 Hz", "悶悶的、像蒙著一層布"),
+            ("nose", "去鼻音", "250–350 Hz", "鼻音太重時用"),
+            ("boom", "去轟頭", "800–1k Hz", "聲音敲頭、轟耳時用"),
+            ("box", "去盒子音", "1.3 kHz", "像在紙箱裡講話時用"),
+            ("dirt", "去髒感", "15–18 kHz", "最高的地方沙沙、毛毛的時候用")]
+GOLD_KEYS = [g[0] for g in GOLD_ADD + GOLD_CUT]
+# 建議值：照她的錄音量出來的（低音紮實、1.6 kHz 以上的泛音偏少、不刺）→ 補顆粒、甜、亮、空氣，都只加一點點
+GOLD_SUGGEST = dict(grain=35, near=35, sweet=35, clear=45, air=35, silk=50, bloom=45, low=50, boom=20)
 
 # 效果的所有參數（都能在混音台用旋鈕細調）
 FX_BASE = dict(mode="off", phone=0, machine=0, robot_fx=0, electro_fx=0, strength=100, retune=0, flex=0, humanize=0, tol=0,
-               vibrato=0.0, metal=0, robot_note=57, phone_dist=25, shift=0.0, comp=40, eq_lo=0, eq_mid=0, eq_hi=0,
-               harm_hi=0, harm_lo=0, harm_oct=0, harm_key=0, choir=0, choir_oct=0, vmix=0, vform=0.0, vpitch=0,
-               vinyl=0, vinyl_wow=50, vinyl_noise=30)
+               vibrato=0.0, metal=0, robot_note=57, phone_dist=25, shift=0.0, comp=40, eq_lo=0, eq_mid=0, eq_hi=0)
 NEUTRAL = dict(FX_BASE)
 
 
@@ -94,17 +119,6 @@ PRESETS = {
     # 機器人：音高固定（不跟著唱）＋環形調變＋金屬共鳴
     "robot": {**FX_BASE, "mode": "robot", "robot_fx": 100, "metal": 60, "comp": 55, "eq_mid": 2, "eq_hi": 1},
 }
-# 疊唱時主唱要夠準，疊起來才乾淨：比自然修音緊一點、比電音軟很多（25 ms 拉過去、長音保留起伏）
-_SING = dict(mode="electro", retune=25, flex=0, humanize=30, strength=100, tol=0, eq_lo=1, eq_mid=1, eq_hi=2)
-PRESETS.update({
-    # 和聲、合唱：調是聽伴奏判斷的
-    "harmony": {**FX_BASE, **_SING, "harm_hi": 50, "harm_lo": 40},
-    "choir": {**FX_BASE, **_SING, "choir": 65, "choir_oct": 45},
-    # 換聲線：音高和聲線粗細分開改，所以唱歌還是在調上
-    "male": {**FX_BASE, "vmix": 100, "vform": -4.5, "vpitch": -12, "comp": 45, "eq_mid": 1, "eq_hi": 2},
-    "doll": {**FX_BASE, "vmix": 100, "vform": 4.0, "vpitch": 0, "comp": 45, "eq_hi": 1},
-    "vinyl": {**FX_BASE, "vinyl": 1, "comp": 55},
-})
 
 # 參數：名稱、最小、最大、顯示格式、一格的大小
 PARAM_SPEC = {
@@ -121,17 +135,6 @@ PARAM_SPEC = {
     "phone_dist": ("破音感", 0, 100, "{:.0f}%", 1),
     "shift": ("升降調", -12, 12, "{:+.1f} 半音", 0.5),
     "comp": ("壓縮", 0, 100, "{:.0f}%", 1),
-    "harm_hi": ("高音和聲", 0, 100, "{:.0f}%", 1),
-    "harm_lo": ("低音和聲", 0, 100, "{:.0f}%", 1),
-    "harm_oct": ("低八度", 0, 100, "{:.0f}%", 1),
-    "harm_key": ("歌的調", 0, 12, lambda v: "自動" if v < 0.5 else KEY_NAMES[int(round(v)) - 1] + " 大調", 1),
-    "choir": ("合唱團大小", 0, 100, "{:.0f}%", 1),
-    "choir_oct": ("加高低八度", 0, 100, "{:.0f}%", 1),
-    "vform": ("聲線粗細", -8, 8, "{:+.1f}", 0.5),
-    "vpitch": ("音高", -12, 12, "{:+.0f} 半音", 1),
-    "vmix": ("變多少", 0, 100, "{:.0f}%", 1),
-    "vinyl_wow": ("飄音", 0, 100, "{:.0f}%", 1),
-    "vinyl_noise": ("唱片雜音", 0, 100, "{:.0f}%", 1),
     "eq_lo": ("低音", -12, 12, "{:+.1f} dB", 0.5),
     "eq_mid": ("中音", -12, 12, "{:+.1f} dB", 0.5),
     "eq_hi": ("高音", -12, 12, "{:+.1f} dB", 0.5),
@@ -144,18 +147,13 @@ EDIT_KEYS = {
     "phone": ["phone_dist"] + _COMMON,
     "machine": _COMMON,
     "robot": ["robot_note", "robot_fx", "metal", "comp", "eq_lo", "eq_mid", "eq_hi"],
-    "harmony": ["harm_hi", "harm_lo", "harm_oct", "harm_key", "strength"] + _COMMON[1:],
-    "choir": ["choir", "choir_oct", "harm_key", "strength"] + _COMMON[1:],
-    "male": ["vform", "vpitch", "vmix"] + _COMMON[1:],
-    "doll": ["vform", "vpitch", "vmix"] + _COMMON[1:],
-    "vinyl": ["vinyl_wow", "vinyl_noise"] + _COMMON[1:],
 }
 RV_FIELDS = ("type", "mix", "size", "bright", "pre", "width", "lowcut")
 # 人聲質感（CD 質感）：全部效果共用，預設關閉
 POLISH = ("loud", "clarity", "thick", "widen", "duck", "warm")
 POLISH_NAMES = {"loud": "響度", "clarity": "清晰度", "thick": "厚度", "widen": "加寬（耳機）", "duck": "伴奏避讓", "warm": "溫暖"}
 # 音色：一鍵用的整體聲音個性（EQ），疊在變聲後面，變聲本身不動。編號要和 C++ 的 TONES 一樣
-TONE_NAMES = ["原本", "御姐", "戲腔", "耳邊", "電台", "復古"]
+TONE_NAMES = ["原本", "御姐", "耳邊", "電台", "流行", "說唱"]
 CD_TEMPLATE = dict(loud=50, clarity=40, thick=25, widen=60, duck=30)
 
 # 一鍵專區：只動混響 A／B／C 和人聲質感（效果、變聲都不動）。
@@ -163,9 +161,11 @@ CD_TEMPLATE = dict(loud=50, clarity=40, thick=25, widen=60, duck=30)
 ONE_CLICK = {
     "CD": dict(desc="暗而柔的板式混響＋加寬＋響度，像唱片裡的人聲",
                rv=[("CD 絲滑板式", 20, {})], polish=CD_TEMPLATE),
-    "流行": dict(desc="明亮的人聲板＋一點房間感，人聲清楚靠前",
-               rv=[("人聲板", 17, dict(size=60, bright=65, pre=20, lowcut=200)), ("房間", 3, {})],
-               polish=dict(loud=55, clarity=50, thick=25, widen=50, duck=35)),
+    # 流行、說唱：照怕怕給的「直播唱歌調音公式」圖（12/25），EQ 和壓縮在音色裡（C++ 的 TONES、TONE_COMP）
+    # 流行：板式混響 1.2 秒、預延遲 15 ms、發送量 -18 dB　說唱：板式 1.5 秒、回音 300 ms、發送量 -23 dB
+    "流行": dict(desc="照直播調音公式：透亮、有層次，旋律歌都適合",
+               rv=[("人聲板", 8.7, dict(size=68, bright=60, pre=15, lowcut=150))],
+               polish=dict(loud=50, clarity=0, thick=10, widen=50, duck=35), tone="流行"),
     "甜歌": dict(desc="亮亮的、輕輕的板式混響，聲音甜、有空氣感",
                rv=[("人聲板", 13, dict(size=55, bright=75, pre=15, lowcut=250))],
                polish=dict(loud=50, clarity=60, thick=15, widen=55, duck=30)),
@@ -179,9 +179,9 @@ ONE_CLICK = {
     "古風": dict(desc="空靈的大廳＋板式混響、預延遲長一點，有山谷迴盪的感覺",
                rv=[("大廳", 21.25, dict(size=85, bright=50, pre=40, lowcut=200)), ("CD 絲滑板式", 8.5, {}), ("教堂", 2.55, dict(lowcut=300))],
                polish=dict(loud=45, clarity=50, thick=20, widen=70, duck=25)),
-    "說唱": dict(desc="幾乎不加混響，人聲乾淨、大聲、貼耳朵",
-               rv=[("房間", 5, dict(size=40, bright=55, pre=0, lowcut=300))],
-               polish=dict(loud=70, clarity=55, thick=35, widen=20, duck=45)),
+    "說唱": dict(desc="照直播調音公式：低音厚、咬字清楚，後面跟一下 0.3 秒的回音",
+               rv=[("人聲板", 4.7, dict(size=76, bright=55, pre=0, lowcut=150)), ("回音", 7, dict(size=0, bright=45, pre=60, width=60, lowcut=300))],
+               polish=dict(loud=50, clarity=0, thick=10, widen=30, duck=45), tone="說唱"),
     "搖滾": dict(desc="短房間＋人聲板，聲音有力、比較亮",
                rv=[("房間", 10, dict(bright=70)), ("人聲板", 5, dict(size=50, bright=70))],
                polish=dict(loud=70, clarity=60, thick=40, widen=30, duck=40)),
@@ -199,22 +199,7 @@ ONE_CLICK = {
     "清唱": dict(desc="沒有伴奏時用：混響多一點，把空間補起來",
                rv=[("人聲板", 20, dict(size=70, bright=55, pre=20)), ("大廳", 10, dict(size=85, bright=45, pre=35))],
                polish=dict(loud=50, clarity=45, thick=30, widen=60, duck=0)),
-    # ---- 12/25 新設計
-    "KTV": dict(desc="KTV 包廂的回音，唱起來最過癮",
-              rv=[("回音", 30, dict(size=45, bright=45, pre=38, width=30, lowcut=200)), ("人聲板", 14, dict(size=55, bright=60, pre=10, lowcut=200))],
-              polish=dict(loud=60, clarity=35, thick=30, widen=40, duck=30)),
-    "演唱會": dict(desc="大場館：長長的大廳＋遠遠傳回來的回聲，副歌很有氣勢",
-                rv=[("大廳", 22, dict(size=94, bright=70, pre=70, lowcut=250)), ("回音", 26, dict(size=38, bright=45, pre=66, width=80, lowcut=300))],
-                polish=dict(loud=65, clarity=70, thick=55, widen=80, duck=35, warm=20)),
-    "空靈": dict(desc="尾巴飄著一層亮亮的高八度，像在雲裡唱，慢歌、仙氣的歌用",
-               rv=[("空靈", 26, {}), ("CD 絲滑板式", 6, {})],
-               polish=dict(loud=45, clarity=65, thick=10, widen=80, duck=25)),
-    "戲腔": dict(desc="咬字亮、鼻腔往前的戲曲味道＋山谷般的空間，古風戲腔段落用",
-               rv=[("大廳", 18, dict(size=88, bright=60, pre=45, lowcut=250)), ("空靈", 9, {})],
-               polish=dict(loud=60, clarity=35, thick=10, widen=65, duck=30), tone="戲腔"),
-    "復古": dict(desc="老錄音室的味道：中頻厚、高音柔，帶一點磁帶回音，老歌、民歌用",
-               rv=[("人聲板", 14, dict(size=50, bright=35, pre=10, lowcut=250)), ("回音", 13, dict(size=15, bright=30, pre=25, width=20, lowcut=300))],
-               polish=dict(loud=60, clarity=0, thick=25, widen=20, duck=35, warm=55), tone="復古"),
+    # ---- 12/25 新的（怕怕試聽後留下這兩個）
     "深夜電台": dict(desc="低低暖暖、靠得很近，陪大家聊天用，幾乎沒有混響",
                  rv=[("房間", 3, dict(size=25, bright=25, pre=0, lowcut=200))],
                  polish=dict(loud=65, clarity=10, thick=15, widen=20, duck=60, warm=30), tone="電台"),
@@ -233,7 +218,7 @@ def name_width(s):
     return sum(2 if ord(ch) > 0x2E80 else 1 for ch in s)
 ONE_CLICK_DEFAULT = ["CD", "流行", "甜歌", "抒情", "悲傷", "古風", "說唱", "搖滾", "爵士", "清唱"]
 # 怕怕的規矩（11/27）：新的風格一律先放「更多」，每個歌手自己挑要放哪些到一鍵區。這裡只是在「更多」裡標出哪些是新的
-ONE_CLICK_NEW = ["KTV", "演唱會", "空靈", "戲腔", "復古", "深夜電台", "耳邊"]
+ONE_CLICK_NEW = ["深夜電台", "耳邊"]
 
 BGM_HELP = """伴奏怎麼接（只要設定一次）：
 
@@ -512,7 +497,6 @@ class App:
         self.g_rvall = self.var("g_rvall", 100, D)          # 整體混響：A／B／C 一起按比例放大縮小（100%＝原樣）
         self.mini_pin = self.var("mini_pin", 1, tk.IntVar)   # 縮小版置頂（永遠在最上面）
         self.mini_geo = self.var("mini_geo", "")             # 縮小版上次的位置
-        self.mini_fx2 = self.var("mini_fx2", 0, tk.IntVar)     # 縮小版要不要多放一排新效果（預設不放，視窗才不會變大）
         self.mini_scale = self.var("mini_scale", 1.15, tk.DoubleVar)  # 縮小版放大幾倍（拉邊邊等比例放大縮小）
         if not self.var("mini_bigger_v1", 0, tk.IntVar).get():          # 第 76 版：縮小版預設大一點點
             if abs(float(self.mini_scale.get()) - 1.0) < 1e-6:
@@ -567,6 +551,8 @@ class App:
         self.tone = self.var("tone", "原本", tk.StringVar)     # 音色（一鍵用；無效果時不作用）
         if self.tone.get() not in TONE_NAMES:
             self.tone.set("原本")
+        self.gold = {k: self.var("gold_" + k, 0, D) for k in GOLD_KEYS}      # 黃金 EQ：全部效果共用，一鍵不會動到
+        self.gold_on = self.var("gold_on", 0, tk.IntVar)
         self.deess = self.var("deess", 40, D)
         self.gate = self.var("gate", 0, D)
         self.gate_lock = self.var("gate_lock", False, tk.BooleanVar)   # 🔒 降噪鎖住：一鍵、復原、場景都不會改到降噪
@@ -598,6 +584,7 @@ class App:
             self.dry_clean_v2.set(1)
         self._polish_group = None       # None＝下次 apply 直接載入目前那組
         self.g_dry = self.var("g_dry", 0, D, remember=False)   # 耳機混原聲：已不需要（變聲延遲很低），固定 0
+        self.tune_var = tk.StringVar(value=TUNE_NONE)          # 主畫面「修音風格」選單顯示的字（由目前的效果決定，不用存）
         self.el_style = self.var("el_style3", "電音")
         if self.el_style.get() not in EL_STYLES:
             self.el_style.set("電音")
@@ -630,6 +617,7 @@ class App:
         self.current_scene = None
         self.preset_names = PRESET_NAMES
         self.tone_names = TONE_NAMES
+        self.gold_add, self.gold_cut = GOLD_ADD, GOLD_CUT
         self.param_spec = PARAM_SPEC
 
     # ------------------------------------------------------------ 介面
@@ -893,34 +881,33 @@ class App:
 
         # ---- 效果（右欄最上面）
         fxc, fxh = card(right, "效果")
-        c1 = ttk.Combobox(fxh, textvariable=self.el_style, values=list(EL_STYLES), state="disabled", width=12, font=(FONT, 8))
+        c1 = ttk.Combobox(fxh, textvariable=self.tune_var, values=list(TUNE_STYLES), state="readonly", width=12, font=(FONT, 8))
         c1.pack(side="right")
-        c1.bind("<<ComboboxSelected>>", lambda e: self.on_style())
+        c1.bind("<<ComboboxSelected>>", lambda e: self.pick_tune(self.tune_var.get()))
         self.cb_style = c1
-        self.style_hint = Tip(c1, "先按「⚡ 電音」才能換風格")
-        self.label(fxh, "電音風格", 8, C_SUB).pack(side="right", padx=(0, 4))
-        tb = self.button(fxh, "🎛 細調", lambda: self.open_mixer("fx"), color="#2c4a63", size=8)
-        tb.config(pady=0, padx=4)
-        tb.pack(side="left", padx=(6, 0))
+        self.style_hint = Tip(c1, "由最自然排到最電，選了就直接換（會自動切到修音或電音）")
+        self.label(fxh, "修音風格", 8, C_SUB).pack(side="right", padx=(0, 4))
         self.now_label = self.label(fxh, "", 1, C_CARD)   # 保留給測試用（不顯示）
         g = tk.Frame(fxc, bg=C_CARD)
         g.pack(fill="x", pady=(2, 0))
         self.preset_btns = {}
         self.preset_hk = {}
-        cells = [("✋ 無效果", self.clear_fx, None)] + [(txt, (lambda k=key: self.preset(k)), key) for key, txt in PRESET_NAMES.items()]
-        for n, (txt, cmd, key) in enumerate(cells):
-            b = self.button(g, PRESET_SHORT.get(key, txt.split(" ", 1)[-1]), cmd, size=8)       # 只留字，按鈕才小
-            b.config(pady=0, padx=0, highlightthickness=0)
-            b.grid(row=n // FX_COLS, column=n % FX_COLS, sticky="ew", padx=1, pady=1)
-            hk = "0" if key is None else HOTKEYS.get(key)          # 說明和快捷鍵：滑鼠移上去才顯示（不佔版面）
-            tip = Tip(b, "\n".join(t for t in ("只有變聲，沒有混響、沒有修音" if key is None else FX_TIPS[key],
-                                                "快捷鍵 Ctrl+Alt+" + hk if hk else "") if t))
+        cells = [("✋ 無效果", self.clear_fx, "0", None)] + [(txt, (lambda k=key: self.preset(k)), HOTKEYS[key], key)
+                                                          for key, txt in PRESET_NAMES.items()]
+        for n, (txt, cmd, hk, key) in enumerate(cells):
+            b = self.button(g, txt.split(" ", 1)[-1], cmd, size=8)       # 只留字，按鈕才小
+            b.config(pady=0, padx=1)
+            b.grid(row=n // 4, column=n % 4, sticky="ew", padx=1, pady=1)
+            tip = Tip(b, ("只有變聲，沒有混響、沒有修音" if key is None else FX_TIPS[key]) + "\n快捷鍵 Ctrl+Alt+" + hk)     # 滑鼠移上去才顯示（不佔版面）
             if key is None:
                 self.btn_none, self.none_hk = b, tip
             else:
                 self.preset_btns[key] = b
                 self.preset_hk[key] = tip
-        for c in range(FX_COLS):
+        tb = self.button(g, "🎛 細調", lambda: self.open_mixer("fx"), color="#2c4a63", size=8)
+        tb.config(pady=0, padx=1)
+        tb.grid(row=1, column=3, sticky="ew", padx=1, pady=1)
+        for c in range(4):
             g.columnconfigure(c, weight=1, uniform="fx")
 
         # ---- 一鍵：按一下換成那種歌的混響＋人聲質感（一排 5 個）
@@ -989,10 +976,20 @@ class App:
             vl.pack(side="left")
             self.polish[k]._fmt = (vl, "{:.0f}%")
         self.lock_open = False
-        self.btn_locks = tk.Button(plc, text="", command=self.toggle_locks, bg=C_CARD, fg=C_SUB, activebackground=C_CARD,
+        lkr = tk.Frame(plc, bg=C_CARD)
+        lkr.pack(fill="x")
+        gb = small(lkr, "⚙", lambda: self.open_mixer("gold"))
+        gb.config(highlightthickness=0)           # 這一行跟以前一樣高（視窗不變大）
+        gb.pack(side="right", padx=(1, 0))
+        Tip(gb, "黃金 EQ 細調：13 個可以拉的項目")
+        self.btn_gold = small(lkr, "✨ 黃金 EQ", self.gold_toggle)
+        self.btn_gold.config(highlightthickness=0)
+        self.btn_gold.pack(side="right")
+        self.gold_tip = Tip(self.btn_gold, "")
+        self.btn_locks = tk.Button(lkr, text="", command=self.toggle_locks, bg=C_CARD, fg=C_SUB, activebackground=C_CARD,
                                    activeforeground=C_TXT, relief="flat", font=(FONT, 8), cursor="hand2", bd=0, anchor="w",
                                    justify="left", padx=0, pady=0, highlightthickness=0)
-        self.btn_locks.pack(fill="x")
+        self.btn_locks.pack(side="left", fill="x", expand=True)
         self.lock_box = lk = tk.Frame(plc, bg=C_CARD)
         tips = {"deess": "把刺耳的「斯、嘶」聲壓下去", "gate": "沒出聲時把細細沙沙的小雜音壓掉（0＝不處理；出聲時不影響、不增加延遲）",
                 "duck": "唱歌時伴奏自動讓開一點，人聲更貼合"}
@@ -1083,7 +1080,7 @@ class App:
         self.status.grid(row=6, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.lbl_devmode = self.label(self.adv, "", 8, C_SUB, anchor="w", justify="left", wraplength=FULL_W - 20)
         self.lbl_devmode.grid(row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        self.hint = self.label(self.adv, "快捷鍵 Ctrl+Alt+：0～5、7～9 效果　6 變聲　B 伴奏　R 錄音　F1～F8 我的設定（有存才有）",
+        self.hint = self.label(self.adv, "快捷鍵 Ctrl+Alt+：0～5、7 效果　6 變聲　B 伴奏　R 錄音　F1～F8 我的設定（有存才有）",
                                8, C_SUB, anchor="w")
         self.hint.grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self._refresh_dev_ui()
@@ -1358,21 +1355,14 @@ class App:
         if self.active_preset == "electro" and self.el_style.get() != self._style_applied:
             self._load_style()
         g = lambda k: float(self.fxv[k].get())
-        color = "人聲修飾" if self.active_preset in ("sing", "electro", "harmony", "choir") else "原本"
+        color = "人聲修飾" if self.active_preset in ("sing", "electro") else "原本"
         kw = dict(color=color, mode=self.fxv["mode"].get(), key=0, scale="major",
                   strength=g("strength") / 100, speed=g("retune") / 400, flex=g("flex") / 100,
                   humanize=g("humanize") / 100, vibrato=g("vibrato"), tol=g("tol") / 100, shift=g("shift"), robot=g("robot_note"),
                   metal=g("metal") / 100, robot_fx=g("robot_fx") / 100,
                   phone=bool(g("phone")), phone_dist=g("phone_dist") / 100, machine=bool(g("machine")),
                   eq_lo=g("eq_lo"), eq_mid=g("eq_mid"), eq_hi=g("eq_hi"), comp=g("comp") / 100,
-                  card=bool(self.card.get()), electro_fx=g("electro_fx") / 100, deess=float(self.deess.get()) / 100,
-                  harm_hi=g("harm_hi") / 100, harm_lo=g("harm_lo") / 100, harm_oct=g("harm_oct") / 100,
-                  choir=g("choir") / 100, choir_oct=g("choir_oct") / 100,
-                  vmix=g("vmix") / 100, vform=g("vform"), vpitch=g("vpitch"),
-                  vinyl=bool(g("vinyl")), vinyl_wow=g("vinyl_wow") / 100, vinyl_noise=g("vinyl_noise") / 100)
-        # 判斷調要聽誰的：和聲、合唱聽伴奏（也可以自己指定）；電音、自然修音照舊聽歌聲
-        hk = int(round(g("harm_key")))
-        kw["key_src"] = 0 if self.active_preset not in ("harmony", "choir") else (hk + 1 if hk > 0 else 1)
+                  card=bool(self.card.get()), electro_fx=g("electro_fx") / 100, deess=float(self.deess.get()) / 100)
         kw["tone"] = TONE_NAMES.index(self.tone.get()) if self.polish_group() == "fx" and self.tone.get() in TONE_NAMES else 0
         if self.polish_group() == "dry":
             kw["comp"] = 0.0             # 無效果：不壓縮、不加 EQ，只剩專屬變聲＋自己設的人聲質感
@@ -1385,6 +1375,9 @@ class App:
         kw["deess"] = float(self.deess.get()) / 100
         kw["gate"] = float(self.gate.get()) / 100
         kw["dehum"] = bool(self.dehum.get())
+        gon = bool(self.gold_on.get())           # 黃金 EQ：所有效果都一樣（包括無效果），關掉＝完全不動
+        for k in GOLD_KEYS:
+            kw[k if k in ("silk", "bloom") else "gq_" + k] = float(self.gold[k].get()) / 100 if gon else 0.0
         kw["mon_mode"] = int(self.listen.get())
         for i, r in enumerate(self.rv):
             t = r["type"].get()
@@ -1499,6 +1492,8 @@ class App:
             vals = dict(retune=r, flex=f, humanize=h, vibrato=vb)
             if p == "electro":
                 vals.update(electro_fx=0, metal=0)
+            else:
+                vals["strength"], vals["tol"] = AT_SING.get(name, AT_SING_FULL)
         else:
             return
         tw = self.fx_tweaks.setdefault(p, {})
@@ -1514,6 +1509,86 @@ class App:
             for k, v in self.fx_values(p).items():
                 self.fxv[k].set(v)
         self.apply()
+
+    def tip(self, widget, text):
+        return Tip(widget, text)
+
+    # ---- 主畫面「修音風格」選單
+    def _tune_vals(self, name):
+        """這個風格的旋鈕值（跟目前的旋鈕比對用）。"""
+        eff, ref, _d = TUNE_STYLES[name]
+        if ref in AT_REFS:
+            d = dict(zip(("retune", "flex", "humanize"), AT_REFS[ref][:3]))
+            d.update(dict(zip(("strength", "tol"), AT_SING.get(ref, AT_SING_FULL))) if eff == "sing" else dict(electro_fx=0, metal=0))
+            return d
+        d = _style_vals(ref)
+        d.pop("vibrato")
+        return d
+
+    def tune_now(self):
+        """現在是哪一種修音風格（不是修音／電音時＝「選修音風格」；自己轉過旋鈕＝「自己調的」）。"""
+        p = self.active_preset
+        if p not in ("sing", "electro"):
+            return TUNE_NONE
+        for n, (eff, _ref, _d) in TUNE_STYLES.items():
+            if eff == p and all(abs(float(self.fxv[k].get()) - v) < 0.05 for k, v in self._tune_vals(n).items()):
+                return n
+        return TUNE_CUSTOM
+
+    def pick_tune(self, name):
+        """選了一種修音風格：直接切到修音或電音，數值換成那一種（EQ、壓縮自己調過的保留）。"""
+        if name not in TUNE_STYLES:
+            return
+        eff, ref, desc = TUNE_STYLES[name]
+        if ref in EL_STYLES:
+            self.el_style.set(ref)
+            self._load_style()
+        if self.active_preset != eff:
+            self.preset(eff)
+        if ref in AT_REFS:
+            self.apply_ref_preset(eff, ref)
+        else:
+            self.apply()
+        self._mixer_fx_changed()
+        self.msg.config(text="🎤 %s：%s。" % (name, desc), fg=C_SUB)
+
+    # ---- 黃金 EQ
+    def gold_active(self):
+        return bool(self.gold_on.get()) and any(float(v.get()) > 0.5 for v in self.gold.values())
+
+    def _gold_changed(self):
+        self.apply()
+        if hasattr(self, "mixer") and self.mixer.editing and self.mixer.editing[0] == "gold":
+            self.mixer.refresh_gold()
+
+    def gold_toggle(self):
+        """主畫面的按鈕：開／關（數值都留著，可以馬上比較有沒有差）。還沒調過＝先打開細調頁。"""
+        if not any(float(v.get()) > 0.5 for v in self.gold.values()):
+            self.open_mixer("gold")
+            self.msg.config(text="✨ 黃金 EQ 還沒調過：可以自己拉，或按「建議值」。", fg=C_SUB)
+            return
+        self.gold_on.set(0 if self.gold_on.get() else 1)
+        self._gold_changed()
+        self.msg.config(text="✨ 黃金 EQ：%s（數值都還在，再按一次就換回來）。" % ("開" if self.gold_on.get() else "關"), fg=C_SUB)
+
+    def gold_reset(self):
+        for v in self.gold.values():
+            v.set(0)
+        self._gold_changed()
+        self.msg.config(text="↺ 黃金 EQ 全部歸零（跟沒加一樣）。", fg=C_SUB)
+
+    def gold_suggest(self):
+        for k, v in self.gold.items():
+            v.set(GOLD_SUGGEST.get(k, 0))
+        self.gold_on.set(1)
+        self._gold_changed()
+        self.msg.config(text="✨ 黃金 EQ：放上建議值了，每一項都可以再自己拉。", fg=C_SUB)
+
+    def on_gold(self, _v=None):
+        """拉黃金 EQ 的推桿：有拉就自動打開。"""
+        if not self.gold_on.get() and any(float(v.get()) > 0.5 for v in self.gold.values()):
+            self.gold_on.set(1)
+        self.apply_live()
 
     def on_style(self):
         self._load_style()
@@ -1545,8 +1620,6 @@ class App:
             self.fxv[k].set(v)
         self.apply()
         self._mixer_fx_changed()
-        if self.active_preset in ("harmony", "choir", "male", "doll", "vinyl") and hasattr(self, "msg"):
-            self.msg.config(text=PRESET_NAMES[name].split(" ", 1)[0] + " " + FX_TIPS[name] + "。", fg=C_SUB)
 
     def clear_fx(self):
         for k, v in NEUTRAL.items():
@@ -1556,9 +1629,10 @@ class App:
         self._mixer_fx_changed()
         for b in getattr(self, "style_btns", {}).values():      # 一鍵風格屬於「有效果」那組，無效果時不亮
             b.config(bg=C_BTN)
-        clean = all(abs(v) < 1e-6 for v in self._polish_now().values())
-        self.msg.config(text="✋ 無效果：只剩變聲，其他什麼都沒加。" if clean else
-                        "✋ 無效果：只剩變聲＋自己那組人聲質感（要完全乾淨，按「↺ 歸零」）。", fg=C_SUB)
+        plus = [] if all(abs(v) < 1e-6 for v in self._polish_now().values()) else ["自己那組人聲質感"]
+        plus += ["黃金 EQ"] if self.gold_active() else []
+        self.msg.config(text="✋ 無效果：只剩變聲，其他什麼都沒加。" if not plus else
+                        "✋ 無效果：只剩變聲＋%s。" % "＋".join(plus), fg=C_SUB)
 
     def reset_polish(self):
         """人聲質感歸零（只改目前這組：無效果時改無效果那組）。降噪不動。"""
@@ -2057,7 +2131,8 @@ class App:
                     deess=float(self.deess.get()),
                     polish={k: float(self.polish[k].get()) for k in POLISH},
                     polish_sets=json.loads(json.dumps(dict(self.polish_sets, **{self.polish_group(): self._polish_now()}))),
-                    gate=float(self.gate.get()), tone=self.tone.get())
+                    gate=float(self.gate.get()), tone=self.tone.get(),
+                    gold={k: float(v.get()) for k, v in self.gold.items()}, gold_on=int(self.gold_on.get()))
 
     def _store_scenes(self):
         self.scenes_var.set(json.dumps(self.scenes, ensure_ascii=False))
@@ -2096,6 +2171,10 @@ class App:
             if k in self.polish:
                 self.polish[k].set(v)
         self.tone.set(s.get("tone", "原本") if s.get("tone", "原本") in TONE_NAMES else "原本")
+        if isinstance(s.get("gold"), dict):       # 舊的存檔沒有黃金 EQ：不動現在的
+            for k, v in self.gold.items():
+                v.set(float(s["gold"].get(k, 0)))
+            self.gold_on.set(int(s.get("gold_on", 0)))
         if "gate" in s:
             self._set_gate(s["gate"])
         if isinstance(s.get("polish_sets"), dict):
@@ -2498,7 +2577,7 @@ class App:
                 self.vcut_row.pack(fill="x", pady=(4, 0))
             else:
                 self.vcut_row.pack_forget()
-        pb = self.active_preset in ("electro", "sing", "harmony", "choir")              # 唱的音 → 送出去的音：電音、自然修音才有用
+        pb = self.active_preset in ("electro", "sing")              # 唱的音 → 送出去的音：電音、自然修音才有用
         if hasattr(self, "pitch_box") and pb != self._pitch_shown:
             self._pitch_shown = pb
             if pb:
@@ -2510,9 +2589,13 @@ class App:
                 sel = int(self.listen.get()) == m
                 lc = (C_ACCENT if m == 0 else C_YELLOW) if sel else C_BTN
                 lb.config(bg=lc, activebackground=lc, fg=("white" if m == 0 else C_DARKTXT) if sel else C_TXT)
-        el_on = self.active_preset == "electro"
-        self.cb_style.config(state="readonly" if el_on else "disabled")
-        self.style_hint.config(text="" if el_on else "（先按「⚡ 電音」）")
+        tn = self.tune_now()
+        if self.tune_var.get() != tn:
+            self.tune_var.set(tn)
+        gon = self.gold_active()
+        c = C_YELLOW if gon else C_BTN
+        self.btn_gold.config(bg=c, activebackground=c, fg=C_DARKTXT if gon else C_TXT)
+        self.gold_tip.config(text="黃金 EQ：開。按一下關掉（數值會留著），可以馬上比較" if gon else "黃金 EQ：關。按一下打開；還沒調過會先帶你去調")
         none = self.active_preset is None
         c = C_ACCENT if none else C_BTN
         self.btn_none.config(bg=c, activebackground=c, fg="white" if none else C_TXT)
@@ -2785,7 +2868,7 @@ class App:
         def ui(fn, *a):
             return lambda: self.root.after(0, fn, *a)
 
-        hk = {"<ctrl>+<alt>+" + HOTKEYS[k]: ui(self.preset, k) for k in PRESET_NAMES if k in HOTKEYS}
+        hk = {"<ctrl>+<alt>+" + HOTKEYS[k]: ui(self.preset, k) for k in PRESET_NAMES}
         hk.update({"<ctrl>+<alt>+0": ui(self.clear_fx), "<ctrl>+<alt>+6": ui(self.toggle_card),
                    "<ctrl>+<alt>+b": ui(self.toggle_bgm), "<ctrl>+<alt>+r": ui(self.toggle_rec)})
         for n in range(8):      # F1～F8：我的設定
@@ -2832,8 +2915,7 @@ class App:
             if det is not None and e.fx is not None:
                 outp = det + e.fx.tuner.cur          # 實際送出去的音高 ＝ 唱的音 ＋ 目前移動量
                 k = e.fx.tuner.keyt.key
-                ks = ("%s 大調" % KEY_NAMES[k]) if (k is not None and self.mode.get() in ("natural", "electro")) else (
-                    "聽調中…" if self.active_preset in ("harmony", "choir") else "")
+                ks = ("%s 大調" % KEY_NAMES[k]) if (k is not None and self.mode.get() in ("natural", "electro")) else ""
                 d = (outp - det) * 100
                 self._set_text(self.st_in, note_name(det))
                 self._set_text(self.st_out, note_name(outp))

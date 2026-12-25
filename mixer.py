@@ -136,7 +136,7 @@ def small_button(parent, text, cmd, color="#3a3f46", fg=TXT, size=9, **kw):
 class MixerPage(tk.Frame):
     """細調頁：左邊選要調的東西，右邊出現旋鈕。只放主畫面沒有的細節，不重複。"""
 
-    SECTIONS = (("fx", None), ("rv", 0), ("rv", 1), ("rv", 2), ("polish", None))
+    SECTIONS = (("gold", None), ("fx", None), ("rv", 0), ("rv", 1), ("rv", 2), ("polish", None))
 
     def __init__(self, parent, app):
         super().__init__(parent, bg=BG, padx=10, pady=10)
@@ -183,12 +183,14 @@ class MixerPage(tk.Frame):
 
     def open_editor(self, kind, idx=None):
         a = self.app
-        if kind not in ("fx", "rv", "polish"):
+        if kind not in ("gold", "fx", "rv", "polish"):
             kind, idx = "fx", None
         self.editing = (kind, idx)
         self.clear_editor()
         ed = self.editor
-        if kind == "fx":
+        if kind == "gold":
+            self._gold_page(ed)
+        elif kind == "fx":
             p = a.active_preset
             if p is None:
                 self._title("效果細調", "現在沒有開效果。先點一個效果，這裡就會出現它的旋鈕：")
@@ -259,13 +261,62 @@ class MixerPage(tk.Frame):
             small_button(ed, "✨ 一鍵 CD 質感", a.apply_cd_template, size=9).pack(anchor="w", pady=(10, 0))
         self.refresh()
 
+    # ---- 黃金 EQ：左邊「加一點」、右邊「減一點」，照怕怕給的圖取名字
+    def _gold_page(self, ed):
+        a = self.app
+        self._title("黃金 EQ", "疊在專屬變聲後面，變聲本身不動；一鍵、換效果都不會改到這裡。0＝沒加。滑鼠移到名字上有說明。")
+        row = tk.Frame(ed, bg=EDIT_BG)
+        row.pack(anchor="w", pady=(6, 2))
+        self.gold_sw = small_button(row, "", a.gold_toggle, size=9)
+        self.gold_sw.pack(side="left")
+        small_button(row, "✨ 建議值", a.gold_suggest, size=9).pack(side="left", padx=(6, 0))
+        small_button(row, "↺ 全部歸零", a.gold_reset, size=9).pack(side="left", padx=(6, 0))
+        cols = tk.Frame(ed, bg=EDIT_BG)
+        cols.pack(anchor="w", pady=(2, 0))
+        self.gold_vals = []
+        parts = (("＋ 加一點", YELLOW, [(k, a.gold[k], n, hz, tip) for k, n, hz, tip in a.gold_add]),
+                 ("－ 減一點", CYAN, [(k, a.gold[k], n, hz, tip) for k, n, hz, tip in a.gold_cut[:5]]
+                  + [("deess", a.deess, "去齒音", "5–8 kHz", "跟主畫面的「去齒音」是同一個")]
+                  + [(k, a.gold[k], n, hz, tip) for k, n, hz, tip in a.gold_cut[5:]]))
+        for c, (head, color, items) in enumerate(parts):
+            f = tk.Frame(cols, bg=EDIT_BG)
+            f.grid(row=0, column=c, sticky="n", padx=(0 if c == 0 else 14, 0))
+            label(f, head, 9, color, True).grid(row=0, column=0, columnspan=4, sticky="w", pady=(2, 1))
+            for r, (k, var, name, hz, tip) in enumerate(items, 1):
+                lb = label(f, name, 9, TXT, anchor="w")
+                lb.grid(row=r, column=0, sticky="w", pady=1)
+                a.tip(lb, tip + ("\n" + hz if hz else ""))
+                label(f, hz, 7, SUB, anchor="w").grid(row=r, column=1, sticky="w", padx=(4, 4))
+                sc = ttk.Scale(f, from_=0, to=100, variable=var, orient="horizontal", length=84,
+                               command=a.on_gold if k != "deess" else (lambda _v: a.apply_live()))
+                sc.grid(row=r, column=2)
+                sc.bind("<Double-Button-1>", lambda e, v=var, d=(40 if k == "deess" else 0): (v.set(d), a.on_gold(), "break")[-1])
+                vl = label(f, "", 8, CYAN, width=5, anchor="w")
+                vl.grid(row=r, column=3, sticky="w", padx=(3, 0))
+                self.gold_vals.append((var, vl))
+        self.refresh_gold()
+
+    def refresh_gold(self):
+        if not self.editing or self.editing[0] != "gold" or not hasattr(self, "gold_sw"):
+            return
+        on = self.app.gold_active()
+        self.gold_sw.config(text="開著（按一下關掉比較看看）" if on else "關著（按一下打開）", bg=YELLOW if on else "#3a3f46", fg="#0d1013" if on else TXT,
+                            activebackground=YELLOW if on else "#4a5058", activeforeground="#0d1013" if on else TXT)
+        for var, vl in self.gold_vals:
+            v = float(var.get())
+            t = "%.0f%%" % v if v > 0.5 else "—"
+            if vl.cget("text") != t:
+                vl.config(text=t)
+
     # ---- 畫面更新
     def refresh(self):
         a = self.app
         if not hasattr(self, "nav"):
             return
         p = a.active_preset
-        texts = {("fx", None): "✨ 效果細調　" + (a.preset_names[p].split(" ", 1)[-1] if p else "（無）"),
+        self.refresh_gold()
+        texts = {("gold", None): "✨ 黃金 EQ　" + ("開" if a.gold_active() else "關"),
+                 ("fx", None): "🎛 效果細調　" + (a.preset_names[p].split(" ", 1)[-1] if p else "（無）"),
                  ("polish", None): "🎤 人聲質感"}
         for i in range(3):
             t = a.rv[i]["type"].get()

@@ -150,6 +150,9 @@ class Tuner:
         self.allowed = [True] * 12
         self.keyt = KeyTracker()
         self.dsm = 0.0          # 平滑後的音高（自然修音用）
+        self.rfast = 0.0        # 很快的平均（看是不是正在滑音）
+        self.moving = 0.0       # 正在滑向下一個音（0～1）
+        self.alt_t = 0.0        # 已經比較靠近別的音多久了（秒）
         self.vc = 0.0           # 顫音的中心（更慢，約 0.25 秒）
         self.vt = 0.0           # 自然顫音額外加的量（半音）
         self.held = None
@@ -177,12 +180,23 @@ class Tuner:
         for i in iv:
             self.allowed[(i + int(self.p["key"])) % 12] = True
 
-    def sticky(self, t, x):
-        """黏住目前的音：聲音沒有明顯離開（< 0.7 半音）就不換音，避免在兩個音之間抖。"""
+    STICK_T = 0.13
+
+    def held_amt(self):
+        """這個音撐了多久：0＝剛開始、1＝0.45 秒以上。"""
+        return min(1.0, max(0.0, (self.hold_t - 0.15) / 0.30))
+
+    def sticky(self, t, x, dt):
+        """黏住目前的音，避免在兩個音之間抖。但已經比較靠近別的音超過 0.13 秒就放手
+        （以前會一直黏著：明明唱的是上面那個音，卻一直被往下拉）。"""
         h = self.held
-        if h is not None and abs(x - h) < self.p.get("sticky", 0.7) and t != h:
-            return h
+        if h is not None and t != h:
+            self.alt_t += dt
+            st = self.p.get("sticky", 0.7)
+            if abs(x - h) < st - max(0.0, st - 0.5) * min(1.0, self.alt_t / self.STICK_T):
+                return h
         self.held = t
+        self.alt_t = 0.0
         return t
 
     def quantize(self, det):
@@ -263,12 +277,20 @@ class Tuner:
             self.unv = 0
             self.det = pred
             dt = n / self.sr
-            self.keyt.add(raw, dt)
+            self.keyt.add(raw + p["card_shift"], dt)       # 聽「變聲後」的音高（唱的人是用變聲後的聲音去對伴奏的）
             self.kcount += 1
             if self.kcount % 40 == 0:
                 self.keyt.update()
             # 平滑音高：只追「音的中心」，不追顫音與滑音
-            a = 1 - math.exp(-dt / 0.08)
+            nat = p["mode"] == "natural"
+            a = 1 - math.exp(-dt / ((0.012 + 0.10 * p["speed"] + 0.12 * p["humanize"] * self.held_amt()) if nat else 0.08))
+            # 正在滑向下一個音：先不要動，等到了新的音再看差多少（不然會照著上一個音去修，把人往反方向推）
+            if abs(raw - self.rfast) > 1.5:
+                self.rfast = raw
+            slope = abs(raw - self.rfast) / 0.012
+            self.rfast += (raw - self.rfast) * (1 - math.exp(-dt / 0.012))
+            self.moving = min(1.0, max(0.0, (slope - 8.0) / 7.0)) if nat else 0.0
+            a = max(a, self.moving)
             self.dsm = raw if abs(raw - self.dsm) > 1.0 else self.dsm + (raw - self.dsm) * a
             a2 = 1 - math.exp(-dt / 0.25)
             self.vc = raw if abs(raw - self.vc) > 1.5 else self.vc + (raw - self.vc) * a2
@@ -277,9 +299,9 @@ class Tuner:
             if p["mode"] == "robot":
                 self.target = self.quantize(self.det) + cs
             elif p["mode"] == "natural":
-                self.target = self.sticky(self.quantize(self.dsm + cs), self.dsm + cs)
+                self.target = self.sticky(self.quantize(self.dsm + cs), self.dsm + cs, dt)
             else:
-                self.target = self.sticky(self.quantize(self.det + cs), self.det + cs) if active else self.det + cs
+                self.target = self.sticky(self.quantize(self.det + cs), self.det + cs, dt) if active else self.det + cs
             self.voiced = True
         else:
             self.unv += 1
@@ -297,10 +319,10 @@ class Tuner:
             cs = p["card_shift"]
             if p["mode"] == "natural":
                 # 自然修音：只把「音的中心」拉到準的音上，顫音和滑音原樣保留（不會有機械感）
-                # 容許誤差：差不到 tol 的不修；超過的只修「超過的部分」（聽起來不會被拉平）
+                # 容許誤差：差比 tol 小很多的幾乎不修、剛好 tol 修一半、差得多的整個修（柔和過渡）
                 err = self.target - (self.dsm + cs)
                 ae = abs(err)
-                e2 = 0.0 if ae <= p["tol"] else math.copysign(ae - p["tol"], err)
+                e2 = err * ae * ae / (ae * ae + p["tol"] ** 2) if p["tol"] > 1e-4 else err
                 want = cs + e2 * p["strength"] + p["shift"]
             else:
                 want = cs + (self.target - (self.det + cs)) * p["strength"] + p["shift"]
@@ -310,8 +332,8 @@ class Tuner:
             if fl > 0:
                 ref = self.dsm if p["mode"] == "natural" else self.det
                 dev = abs(self.target - (ref + cs))
-                thr = 0.5 - 0.4 * fl
-                w = min(1.0, max(0.0, (thr + 0.12 - dev) / 0.12))
+                thr = 1.05 - 0.95 * fl
+                w = min(1.0, max(0.0, (thr + 0.15 - dev) / 0.30))
                 want = cs + p["shift"] + (want - cs - p["shift"]) * w
             # 自然顫音（dB）：放大／縮小你本身的顫音（0＝不變）；直接作用，不經過修正速度的平滑
             vb = p.get("vibrato", 0.0)
@@ -319,8 +341,11 @@ class Tuner:
             if abs(vb) > 0.01 and p["mode"] != "robot":
                 vt = (10 ** (vb / 20) - 1) * min(1.5, max(-1.5, self.det - self.vc))
                 self.vt = vt if p["mode"] == "natural" else vt * (1 - p["strength"] * w)
-            tau = p["speed"] * 0.4 + p["humanize"] * 0.3 * min(1.0, self.hold_t / 0.35)
+            # 自然修音：先在 0.15 秒內把音帶到位，之後才放慢
+            tau = (p["speed"] * 0.2 + p["humanize"] * 0.3 * self.held_amt()) if p["mode"] == "natural" else (
+                p["speed"] * 0.4 + p["humanize"] * 0.3 * min(1.0, self.hold_t / 0.35))
             alpha = 1 - math.exp(-n / (self.sr * tau)) if tau > 0.0005 else 1.0
+            alpha *= 1 - self.moving
         else:
             want = p["shift"] + p["card_shift"]
             alpha = 0.15
@@ -467,7 +492,6 @@ REVERB_TYPES = {
     # CD 絲滑板式：參考 Valhalla VintageVerb「Smooth Plate／1970s」— 偏暗、柔順、預延遲 25 ms、約 2 秒
     "CD 絲滑板式": (0.85, 0.72, 0.30, 25.0, 1.0, 0.0),
     "回音": (1.00, 0.40, 0.50, 40.0, 0.5, 200.0),     # 長度＝重複幾次、預延遲×5＝隔多久、寬度＝左右跳
-    "空靈": (1.45, 0.88, 0.65, 20.0, 1.0, 250.0),     # 尾巴多一層高八度（C++ 引擎才有高八度，備用引擎只有長殘響）
 }
 RT_ECHO = 7
 REVERB_NAMES = list(REVERB_TYPES)        # 類型編號：0＝關，1 起依序對應
