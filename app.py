@@ -231,8 +231,9 @@ CUSTOM_NAME_MAX = 8       # 自己取的一鍵名字：最多 4 個中文字（�
 def name_width(s):
     """中文字算 2、英文數字算 1。"""
     return sum(2 if ord(ch) > 0x2E80 else 1 for ch in s)
-ONE_CLICK_NEW89 = ["KTV", "演唱會", "空靈", "戲腔", "深夜電台"]      # 新設計的：直接放到一鍵區第三排（復古、耳邊在「更多」）
-ONE_CLICK_DEFAULT = ["CD", "流行", "甜歌", "抒情", "悲傷", "古風", "說唱", "搖滾", "爵士", "清唱"] + ONE_CLICK_NEW89
+ONE_CLICK_DEFAULT = ["CD", "流行", "甜歌", "抒情", "悲傷", "古風", "說唱", "搖滾", "爵士", "清唱"]
+# 怕怕的規矩（11/27）：新的風格一律先放「更多」，每個歌手自己挑要放哪些到一鍵區。這裡只是在「更多」裡標出哪些是新的
+ONE_CLICK_NEW = ["KTV", "演唱會", "空靈", "戲腔", "復古", "深夜電台", "耳邊"]
 
 BGM_HELP = """伴奏怎麼接（只要設定一次）：
 
@@ -507,8 +508,7 @@ class App:
         self.g_monrv = self.var("g_monrv", 100, D)
         self.oc_visible_var = self.var("oneclick_visible", "")          # 一鍵區要顯示哪些按鈕
         self.oc_custom_var = self.var("oneclick_custom", "")            # 自己調好、取名字存起來的一鍵
-        self.oc_new89 = self.var("oneclick_new89", False, tk.BooleanVar)
-        self._add_new_styles()
+        self.oc_seen = self.var("oneclick_seen", "")                    # 看過「更多」裡的新風格了沒（沒看過＝按鈕亮黃色提醒）
         self.g_rvall = self.var("g_rvall", 100, D)          # 整體混響：A／B／C 一起按比例放大縮小（100%＝原樣）
         self.mini_pin = self.var("mini_pin", 1, tk.IntVar)   # 縮小版置頂（永遠在最上面）
         self.mini_geo = self.var("mini_geo", "")             # 縮小版上次的位置
@@ -931,6 +931,7 @@ class App:
         self.btn_style_more = tk.Button(och, text="更多 ▾", command=self.style_more_menu, bg=C_BTN, fg=C_TXT, activebackground=C_BTN,
                                         relief="flat", font=(FONT, 8), cursor="hand2", bd=0, padx=4, pady=0, highlightthickness=0)
         self.btn_style_more.pack(side="right", padx=(0, 3))
+        self._mark_new_styles()
         self.style_grid = tk.Frame(occ, bg=C_CARD)
         self.style_grid.pack(fill="x", pady=(2, 0))
         self.style_btns = {}
@@ -1677,18 +1678,6 @@ class App:
         d.update(self.custom_styles())
         return d
 
-    def _add_new_styles(self):
-        """第 89 版的新一鍵：接在自己選的按鈕後面，只加這一次（之後拿下來就不會再跑回來）。"""
-        if self.oc_new89.get():
-            return
-        try:
-            vis = json.loads(self.oc_visible_var.get() or "[]")
-        except Exception:
-            vis = []
-        if isinstance(vis, list) and vis:            # 沒有自己選過的：用預設清單，裡面本來就有新的
-            self.oc_visible_var.set(json.dumps((vis + [k for k in ONE_CLICK_NEW89 if k not in vis])[:ONE_CLICK_SLOTS], ensure_ascii=False))
-        self.oc_new89.set(True)
-
     def style_visible(self):
         """一鍵區要顯示的按鈕（可以自己換；存在設定裡）。"""
         allst = self.all_styles()
@@ -1860,13 +1849,30 @@ class App:
             self.set_style_visible(vis)
             self.msg.config(text="⚡ 已把「%s」換成「%s」。換下來的在「更多」裡。" % (old, new), fg=C_SUB)
 
+    def _new_key(self):
+        return "|".join(ONE_CLICK_NEW)
+
+    def _mark_new_styles(self, seen=False):
+        """「更多」裡有還沒看過的新風格：按鈕亮黃色，打開看過一次就恢復。"""
+        if seen:
+            self.oc_seen.set(self._new_key())
+            self.schedule_save()
+        new = self.oc_seen.get() != self._new_key()
+        self.btn_style_more.config(text="更多・新 ▾" if new else "更多 ▾", fg=C_YELLOW if new else C_TXT)
+
+    def _more_items(self):
+        """「更多」裡的風格：新的排最前面。"""
+        vis, allst = self.style_visible(), self.all_styles()
+        hid = [k for k in allst if k not in vis]
+        return [k for k in hid if k in ONE_CLICK_NEW] + [k for k in hid if k not in ONE_CLICK_NEW]
+
     def style_more_menu(self):
         """更多：沒放在按鈕上的風格也可以直接套用，或選擇要顯示哪些。"""
         m = tk.Menu(self.root, tearoff=0)
         vis = self.style_visible()
         allst = self.all_styles()
-        for k in [k for k in allst if k not in vis]:
-            m.add_command(label="⚡ " + k + "　" + allst[k]["desc"][:18] + "…", command=lambda kk=k: self.apply_style(kk))
+        for k in self._more_items():
+            m.add_command(label=("✨ " if k in ONE_CLICK_NEW else "⚡ ") + k + "　" + allst[k]["desc"][:18] + "…", command=lambda kk=k: self.apply_style(kk))
         if len(vis) < len(allst):
             m.add_separator()
         m.add_command(label="＋ 把目前的設定存成自己的一鍵…", command=self.custom_style_dialog)
@@ -1876,6 +1882,7 @@ class App:
         m.add_command(label="💾 存成「我的設定」（整組效果＋細調＋混響，F1～F8 一鍵切換）…", command=self.save_scene)
         m.add_command(label="💡 小技巧：在一鍵按鈕上按右鍵＝換成別的／拿下來", state="disabled")
         b = self.btn_style_more
+        self._mark_new_styles(seen=True)
         m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
 
     def style_choose_dialog(self):

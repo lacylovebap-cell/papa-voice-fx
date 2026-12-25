@@ -255,7 +255,7 @@ check("一鍵 CD 質感：響度、清晰度、厚度、加寬、避讓打開", 
       and fx.params["thick"] == 0.25 and fx.params["widen"] == 0.6 and fx.params["duck"] == 0.3)
 check("一鍵 CD 質感：效果和變聲不變", a.active_preset == "talk" and a.card.get() == card1)
 # 一鍵（小按鈕）
-check("一鍵有 15 種風格（CD、古風、說唱、甜歌、KTV、演唱會…）", len(a.style_btns) == 15 and all(k in a.style_btns for k in app.ONE_CLICK_NEW89) and all(k in a.style_btns for k in ("CD", "古風", "說唱", "甜歌", "流行", "抒情", "悲傷")))
+check("一鍵有 10 種風格（CD、古風、說唱、甜歌…）", len(a.style_btns) == 10 and all(k in a.style_btns for k in ("CD", "古風", "說唱", "甜歌", "流行", "抒情", "悲傷")))
 a.apply_style("古風")
 check("一鍵古風：混響 A＝大廳 21.25%（以前的 25%×85%，直接固定）、C＝教堂", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1
       and abs(fx.params["rv1_mix"] - 0.25 * 0.85) < 1e-6 and abs(fx.params["rv2_mix"] - 0.10 * 0.85) < 1e-6 and abs(fx.params["rv3_mix"] - 0.03 * 0.85) < 1e-6 and fx.params["rv3_type"] == app.REVERB_NAMES.index("教堂") + 1)
@@ -279,15 +279,17 @@ check("一鍵悲傷：混響也固定成以前的 85%", abs(fx.params["rv1_mix"]
 # 更多／自己選按鈕
 check("新的「破碎感」「御姐說唱」先放在更多裡（不在按鈕上）", "破碎感" in app.ONE_CLICK and "御姐說唱" in app.ONE_CLICK
       and "破碎感" not in a.style_btns and "御姐說唱" not in a.style_btns)
-mine = ["CD", "流行", "甜歌", "抒情", "悲傷", "破碎感", "御姐說唱", "爵士", "古風", "搖滾"]     # 更新前自己選的 10 個
-a.set_style_visible(mine); a.oc_new89.set(False); a._add_new_styles()
-check("更新到這版：自己選的 10 個一鍵都還在、順序不變，新的接在後面", a.style_visible() == mine + app.ONE_CLICK_NEW89, str(a.style_visible()))
-a.set_style_visible([k for k in a.style_visible() if k != "KTV"]); a._add_new_styles()
-check("新的一鍵拿下來之後不會自己跑回來", "KTV" not in a.style_visible())
+mine = ["CD", "流行", "甜歌", "抒情", "悲傷", "破碎感", "御姐說唱", "爵士", "古風", "搖滾"]     # 自己選的 10 個
+a.set_style_visible(mine); root.update()
+check("新的一鍵都先放在「更多」、排最前面，自己選的按鈕完全不動", list(a.style_btns) == mine and a._more_items()[:len(app.ONE_CLICK_NEW)] == app.ONE_CLICK_NEW
+      and all(k in app.ONE_CLICK for k in app.ONE_CLICK_NEW), str(a._more_items()))
+a.oc_seen.set(""); a._mark_new_styles(); y0 = a.btn_style_more.cget("fg")
+a._mark_new_styles(seen=True)
+check("「更多」有新風格時亮黃色，打開看過就恢復", y0 == app.C_YELLOW and a.btn_style_more.cget("fg") == app.C_TXT and a.btn_style_more.cget("text") == "更多 ▾")
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 a.swap_style("爵士", "破碎感"); a.swap_style("搖滾", "御姐說唱"); root.update()
 check("把爵士、搖滾換成破碎感、御姐說唱", "破碎感" in a.style_btns and "御姐說唱" in a.style_btns
-      and "爵士" not in a.style_btns and len(a.style_btns) == 15)
+      and "爵士" not in a.style_btns and len(a.style_btns) == 10)
 check("換過的按鈕會記住", "破碎感" in json.loads(a.oc_visible_var.get()))
 g0 = float(a.gate.get())
 a.apply_style("破碎感")
@@ -299,10 +301,10 @@ dlg = a.style_choose_dialog(); root.update()
 check("可以打開「選擇要顯示的按鈕」", dlg.winfo_exists()); dlg.destroy()
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 check("恢復預設的按鈕", list(a.style_btns) == app.ONE_CLICK_DEFAULT)
-# 一鍵區：一排 5 個、三排；不放空白格（存自己的在「更多 ▾」）
+# 一鍵區：一排 5 個、兩排；不放空白格（存自己的在「更多 ▾」）
 cols = {int(b.grid_info()["column"]) for b in a.style_btns.values()}
 rows = {int(b.grid_info()["row"]) for b in a.style_btns.values()}
-check("一鍵一排 5 個、三排（15 個按鈕，沒有空白格）", cols == {0, 1, 2, 3, 4} and rows == {0, 1, 2} and len(a.style_blanks) == 0,
+check("一鍵一排 5 個、兩排（10 個按鈕，沒有空白格）", cols == {0, 1, 2, 3, 4} and rows == {0, 1} and len(a.style_blanks) == 0,
       "cols=%s rows=%s 空白=%d" % (sorted(cols), sorted(rows), len(a.style_blanks)))
 a.apply_style("御姐說唱")
 check("御姐說唱：短回音＋一點房間，御姐音色、溫暖打開", fx.params["rv1_type"] == app.REVERB_NAMES.index("回音") + 1 and abs(fx.params["rv1_mix"] - 0.14) < 1e-6
@@ -336,8 +338,8 @@ a.rv[0]["type"].set("人聲板"); a.rv[0]["mix"].set(33); a.rv[0]["size"].set(61
 a.polish["loud"].set(42); a.deess.set(37); a.apply()
 check("名字太長不行", a.save_custom_style("怕怕專屬一號") is not None)
 check("名字不能跟內建的一樣", a.save_custom_style("流行") is not None)
-check("存成自己的一鍵（排到第四排）", a.save_custom_style("怕怕一") is None and "怕怕一" in a.style_btns and len(a.style_btns) == 16
-      and int(a.style_btns["怕怕一"].grid_info()["row"]) == 3)
+check("存成自己的一鍵（排到第三排）", a.save_custom_style("怕怕一") is None and "怕怕一" in a.style_btns and len(a.style_btns) == 11
+      and int(a.style_btns["怕怕一"].grid_info()["row"]) == 2)
 check("自己的一鍵會記住（存在設定裡）", "怕怕一" in json.loads(a.oc_custom_var.get()) and "怕怕一" in json.loads(a.oc_visible_var.get()))
 a.apply_style("CD")
 check("按別的一鍵會換掉", a.rv[0]["type"].get() == "CD 絲滑板式")
@@ -350,9 +352,9 @@ a.polish["loud"].set(55); a.apply(); a.overwrite_custom_style("說唱一")
 a.polish["loud"].set(10); a.apply(); a.apply_style("說唱一")
 check("用目前的設定覆蓋", fx.params["loud"] == 0.55)
 a.clear_style_slot("搖滾"); root.update()
-check("內建的按鈕可以拿下來（還在更多裡）", "搖滾" not in a.style_btns and len(a.style_btns) == 15 and "搖滾" in a.all_styles())
+check("內建的按鈕可以拿下來（還在更多裡）", "搖滾" not in a.style_btns and len(a.style_btns) == 10 and "搖滾" in a.all_styles())
 a.delete_custom_style("說唱一"); root.update()
-check("刪掉自己的一鍵：按鈕不見", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_btns) == 14)
+check("刪掉自己的一鍵：按鈕不見", "說唱一" not in a.style_btns and "說唱一" not in a.custom_styles() and len(a.style_btns) == 9)
 a.set_style_visible(app.ONE_CLICK_DEFAULT); root.update()
 # 按任何效果、一鍵：說明都只有一行，視窗高度不會跳來跳去
 def _h():
