@@ -272,7 +272,7 @@ e = np.abs(rv(7)); pk = [float(e[100 + int(SR * 0.2 * k) - 200:100 + int(SR * 0.
 mid = float(e[100 + int(SR * 0.1):100 + int(SR * 0.18)].max())
 check("回音：每 200 ms 一次、一次比一次小", pk[0] > pk[1] > pk[2] > 0 and pk[0] > 20 * mid, " ".join("%.3f" % p for p in pk))
 e0 = np.abs(rv(7, rv1_size=0.0, rv1_pre=60.0))
-check("說唱的回音：剛好 300 ms、只回一次", abs(int(np.argmax(e0[1000:])) + 1000 - 100 - int(SR * 0.3)) < 100 and float(e0[100 + int(SR * 0.45):].max()) < 0.002)
+check("回音（尾巴長度 0）：剛好 300 ms、只回一次", abs(int(np.argmax(e0[1000:])) + 1000 - 100 - int(SR * 0.3)) < 100 and float(e0[100 + int(SR * 0.45):].max()) < 0.002)
 
 
 # ---- 聽伴奏判斷調

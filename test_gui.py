@@ -411,9 +411,10 @@ check("一鍵古風：混響 A＝大廳 21.25%（以前的 25%×85%，直接固�
       and abs(fx.params["rv1_mix"] - 0.25 * 0.85) < 1e-6 and abs(fx.params["rv2_mix"] - 0.10 * 0.85) < 1e-6 and abs(fx.params["rv3_mix"] - 0.03 * 0.85) < 1e-6 and fx.params["rv3_type"] == app.REVERB_NAMES.index("教堂") + 1)
 check("一鍵古風：人聲質感、修音也換了，變聲不動", fx.params["widen"] == 0.7 and a.tune_lbl.cget("text") == "自然 1" and a.card.get() == card1)
 a.apply_style("說唱")
-check("一鍵說唱（公式）：板式混響＋300 ms 回音、C 關掉、說唱音色", fx.params["rv1_type"] == app.REVERB_NAMES.index("人聲板") + 1
-      and fx.params["rv2_type"] == app.REVERB_NAMES.index("回音") + 1 and fx.params["rv2_pre"] == 60 and fx.params["rv3_mix"] == 0
-      and fx.params["tone"] == app.TONE_NAMES.index("說唱"))
+check("一鍵說唱（公式）：只有一點點板式混響、沒有回音，說唱音色", fx.params["rv1_type"] == app.REVERB_NAMES.index("人聲板") + 1 and abs(fx.params["rv1_mix"] - 0.047) < 1e-6
+      and fx.params["rv1_pre"] == 0 and fx.params["rv2_mix"] == fx.params["rv3_mix"] == 0 and fx.params["tone"] == app.TONE_NAMES.index("說唱"))
+check("所有一鍵都沒有回音（尾巴不會有延遲）", not [k for k, st in app.ONE_CLICK.items() if any(lay[0] == "回音" for lay in st["rv"])]
+      and not [k for k, st in app.ONE_CLICK.items() if "回音" in st["desc"]])
 a.undo_style()
 check("↶ 復原：回到按說唱之前（古風）", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1 and fx.params["widen"] == 0.7 and fx.params["tone"] == 0)
 a.apply_style("流行")
@@ -466,8 +467,13 @@ rows = {int(b.grid_info()["row"]) for b in a.style_btns.values()}
 check("一鍵一排 5 個、兩排（10 個按鈕，沒有空白格）", cols == {0, 1, 2, 3, 4} and rows == {0, 1} and len(a.style_blanks) == 0,
       "cols=%s rows=%s 空白=%d" % (sorted(cols), sorted(rows), len(a.style_blanks)))
 a.apply_style("御姐說唱")
-check("御姐說唱：短回音＋一點房間，御姐音色、溫暖打開", fx.params["rv1_type"] == app.REVERB_NAMES.index("回音") + 1 and abs(fx.params["rv1_mix"] - 0.14) < 1e-6
-      and fx.params["rv2_type"] == app.REVERB_NAMES.index("房間") + 1 and fx.params["tone"] == app.TONE_NAMES.index("御姐") and abs(fx.params["warm"] - 0.45) < 1e-9)
+check("御姐說唱：只有 5% 小房間、沒有回音，御姐音色、溫暖打開", fx.params["rv1_type"] == app.REVERB_NAMES.index("房間") + 1 and abs(fx.params["rv1_mix"] - 0.05) < 1e-6
+      and fx.params["rv1_pre"] == 0 and fx.params["rv2_mix"] == fx.params["rv3_mix"] == 0 and fx.params["tone"] == app.TONE_NAMES.index("御姐") and abs(fx.params["warm"] - 0.45) < 1e-9)
+for r_, m_, p_ in zip(a.rv, (14, 7, 20), (22, 60, 40)):                    # 以前按過說唱、御姐說唱，存在設定裡的回音；第三個是自己調的
+    r_["type"].set("回音"); r_["mix"].set(m_); r_["pre"].set(p_)
+a._drop_old_echo()
+check("更新後：以前一鍵留下來的回音會清掉，自己調的回音不會動", [float(r_["mix"].get()) for r_ in a.rv] == [0, 0, 20])
+a.apply_style("御姐說唱")
 a.apply_style("甜歌")
 check("換成別的一鍵：音色回到原本、溫暖關掉（不會留著上一個的）", fx.params["tone"] == 0 and fx.params["warm"] == 0)
 a.undo_style()

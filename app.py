@@ -205,7 +205,8 @@ ONE_CLICK = {
                rv=[("CD 絲滑板式", 20, {})], polish=CD_TEMPLATE,
                gold=GOLD_SUGGEST),
     # 流行、說唱：照怕怕給的「直播唱歌調音公式」圖（12/25），EQ 和壓縮在音色裡（C++ 的 TONES、TONE_COMP）
-    # 流行：板式混響 1.2 秒、預延遲 15 ms、發送量 -18 dB　說唱：板式 1.5 秒、回音 300 ms、發送量 -23 dB
+    # 流行：板式混響 1.2 秒、預延遲 15 ms、發送量 -18 dB　說唱：板式 1.5 秒、發送量 -23 dB
+    # 圖上說唱還寫「延遲 300 ms」，做成回音怕怕聽了不要（12/25：後面尾巴的延遲拿掉）→ 說唱、御姐說唱都不放回音，以後也不要加
     "流行": dict(tune="流行網感", desc="照直播調音公式：透亮、有層次，旋律歌都適合",
                rv=[("人聲板", 8.7, dict(size=51, bright=60, pre=15, lowcut=150))],
                polish=dict(loud=50, clarity=0, thick=10, widen=50, duck=35), tone="流行",
@@ -227,8 +228,8 @@ ONE_CLICK = {
                rv=[("大廳", 21.25, dict(size=85, bright=50, pre=40, lowcut=200)), ("CD 絲滑板式", 8.5, {}), ("教堂", 2.55, dict(lowcut=300))],
                polish=dict(loud=45, clarity=50, thick=20, widen=70, duck=25),
                gold=dict(low=55, boom=15, nose=10, grain=20, near=30, sweet=30, clear=35, air=45, silk=45)),
-    "說唱": dict(tune="說唱電感", desc="照直播調音公式：低音厚、咬字清楚，後面跟一下 0.3 秒的回音",
-               rv=[("人聲板", 4.7, dict(size=63, bright=55, pre=0, lowcut=150)), ("回音", 7, dict(size=0, bright=45, pre=60, width=60, lowcut=300))],
+    "說唱": dict(tune="說唱電感", desc="照直播調音公式：低音厚、咬字清楚，混響只有一點點",
+               rv=[("人聲板", 4.7, dict(size=63, bright=55, pre=0, lowcut=150))],
                polish=dict(loud=50, clarity=0, thick=10, widen=30, duck=45), tone="說唱",
                gold=dict(low=30, box=20, grain=35, near=20, sweet=20, clear=45, air=35, silk=30)),
     "搖滾": dict(tune="通用型", desc="短房間＋人聲板，聲音有力、比較亮",
@@ -244,9 +245,9 @@ ONE_CLICK = {
                 rv=[("CD 絲滑板式", 17, dict(size=75, bright=45, pre=25)), ("大廳", 7, dict(size=85, bright=40, pre=40, lowcut=200))],
                 polish=dict(loud=45, clarity=70, thick=30, widen=70, duck=30), deess=60, gate=30,
                 gold=dict(low=60, boom=15, nose=15, grain=15, near=50, sweet=30, clear=30, air=40, silk=45)),
-    # 12/25 重做：以前跟「說唱」幾乎一樣。現在換成低沉的御姐音色＋溫暖＋雙軌＋一下短回音
-    "御姐說唱": dict(tune="通用型", desc="低沉有磁性的御姐聲，貼耳朵、有份量，後面跟一下短短的回音",
-                 rv=[("回音", 14, dict(size=0, bright=40, pre=22, width=70, lowcut=300)), ("房間", 4, dict(size=30, bright=35, pre=0, lowcut=250))],
+    # 12/25 重做：以前跟「說唱」幾乎一樣。現在換成低沉的御姐音色＋溫暖＋雙軌。混響 5% 是怕怕以前說的
+    "御姐說唱": dict(tune="通用型", desc="低沉有磁性的御姐聲，貼耳朵、有份量，混響只有一點點",
+                 rv=[("房間", 5, dict(size=30, bright=35, pre=0, lowcut=250))],
                  polish=dict(loud=65, clarity=15, thick=70, widen=35, duck=45, warm=45), tone="御姐", deess=55, gate=35,
                  gold=dict(low=40, mud=25, grain=40, near=35, sweet=10, clear=35, air=25, silk=40)),
     "清唱": dict(tune="自然修音", desc="沒有伴奏時用：混響多一點，把空間補起來",
@@ -602,6 +603,10 @@ class App:
             for k in ("size", "bright", "pre", "width", "lowcut"):
                 r[k] = self.var("rv%d_%s" % (i + 1, k), d[k], D)
             self.rv.append(r)
+        self.no_echo_v1 = self.var("no_echo_v1", 0, tk.IntVar)
+        if not self.no_echo_v1.get():           # 第 98 版：說唱、御姐說唱的回音拿掉了
+            self._drop_old_echo()
+            self.no_echo_v1.set(1)
         self.reverb_names = list(REVERB_NAMES)
         self.polish = {k: self.var("pol_" + k, 0, D) for k in POLISH}
         self.tone = self.var("tone", "原本", tk.StringVar)     # 音色（一鍵用；無效果時不作用）
@@ -1389,6 +1394,12 @@ class App:
         else:
             self.polish_sets[g] = self._polish_now()
         self.polish_sets_var.set(json.dumps(self.polish_sets, ensure_ascii=False))
+
+    def _drop_old_echo(self):
+        """以前按過說唱、御姐說唱的話，那個回音還存在混響 A／B 裡 → 歸零（自己拉過的份量不一樣，不會動到）。"""
+        for r in self.rv:
+            if r["type"].get() == "回音" and (round(float(r["mix"].get()), 1), round(float(r["pre"].get()), 1)) in ((14, 22), (7, 60)):
+                r["mix"].set(0)
 
     def _refresh_dry_ui(self):
         dry = self.polish_group() == "dry"
