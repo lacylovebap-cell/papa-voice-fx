@@ -51,16 +51,34 @@ check("效果按鈕：一排 4 個、兩排，最後一格是「細調」", sort
 check("每個效果都有說明，快捷鍵沒有重複", set(app.FX_TIPS) == set(app.PRESET_NAMES) and len(set(app.HOTKEYS.values())) == len(app.HOTKEYS)
       and not {"0", "6"} & set(app.HOTKEYS.values()))
 check("每個效果的細調旋鈕都存在", all(k in app.PARAM_SPEC for ks in app.EDIT_KEYS.values() for k in ks) and set(app.EDIT_KEYS) == set(app.PRESETS))
-# 主畫面「修音風格」選單：選了就直接換
+# 修音：主畫面只有一條滑桿（關 → 自然 1～3 → 電 1～5），沒有另外一份風格名單（跟一鍵分不清楚）
+def all_text(w):
+    out = [str(w.cget("text"))] if "text" in w.keys() else []
+    out += [str(v) for v in w["values"]] if isinstance(w, app.ttk.Combobox) else []
+    for c_ in w.winfo_children():
+        out += all_text(c_)
+    return out
+a.nb.select(0); root.update()
+main_txt = all_text(root.nametowidget(a.nb.tabs()[0]))
+check("主畫面沒有「修音風格」，也沒有跟一鍵很像的名字", not [t for t in main_txt if any(k in t for k in ("修音風格", "流行網感", "說唱電感", "R&B", "通用型", "電鰻", "音色 "))],
+      str([t for t in main_txt if "修音" in t]))
+check("一鍵旁邊寫清楚包含什麼", "混響＋音色＋修音" in main_txt)
 a.clear_fx()
-check("無效果時選單顯示「選修音風格」", a.tune_var.get() == app.TUNE_NONE and list(a.cb_style["values"]) == list(app.TUNE_STYLES))
+check("無效果：修音滑桿在最左邊「關」", float(a.tune_lv.get()) == 0 and a.tune_lbl.cget("text") == "關" and a.tune_now() is None)
 seen = []
-for n_, (eff_, ref_, _d) in app.TUNE_STYLES.items():
-    a.clear_fx(); a.pick_tune(n_)
+for lv_, n_ in enumerate(app.TUNE_LIST, 1):
+    eff_, ref_, short_, _d = app.TUNE_STYLES[n_]
+    a.clear_fx(); a.on_tune(lv_ + 0.3)                                      # 拉到差不多的地方 → 自動停在那一格
     q = fx.params
-    if a.active_preset != eff_ or a.tune_now() != n_ or a.tune_var.get() != n_ or q["mode"] != {"sing": "natural", "electro": "electro"}[eff_] or n_ not in a.msg.cget("text"):
-        seen.append((n_, a.active_preset, a.tune_now(), q["mode"]))
-check("8 種修音風格：選了直接切過去，選單顯示正確", not seen, str(seen))
+    if (a.active_preset != eff_ or a.tune_now() != n_ or float(a.tune_lv.get()) != lv_ or a.tune_lbl.cget("text") != short_
+            or q["mode"] != {"sing": "natural", "electro": "electro"}[eff_] or short_ not in a.msg.cget("text")):
+        seen.append((n_, a.active_preset, a.tune_now(), a.tune_lbl.cget("text"), q["mode"]))
+check("修音滑桿 8 格：拉到哪格就換成那格，效果按鈕跟著亮", not seen, str(seen))
+check("由左到右：自然 1～3、電 1～5", [app.TUNE_STYLES[n_][2] for n_ in app.TUNE_LIST] == ["自然 1", "自然 2", "自然 3", "電 1", "電 2", "電 3", "電 4", "電 5"])
+a.on_tune(2); a.on_tune(6); a.on_tune(3)
+check("一路拉過去：從自然拉到電、再拉回來都對", a.active_preset == "sing" and a.tune_now() == "流行網感")
+a.on_tune(0)
+check("拉到最左邊：關掉＝說話", a.active_preset == "talk" and fx.params["mode"] == "off" and a.tune_lbl.cget("text") == "關")
 six = {"自然修音": (80, 30, 80), "通用型": (50, 25, 50), "流行網感": (35, 25, 80), "R&B 絲滑": (20, 20, 20), "說唱電感": (10, 5, 10), "電鰻": (0, 0, 0)}
 bad = []
 for n_, (r_, f_, h_) in six.items():
@@ -68,18 +86,64 @@ for n_, (r_, f_, h_) in six.items():
     if (abs(fx.params["speed"] * 400 - r_) > 1e-6 or abs(fx.params["flex"] * 100 - f_) > 1e-6 or abs(fx.params["humanize"] * 100 - h_) > 1e-6
             or fx.params["electro_fx"] or fx.params["metal"]):
         bad.append((n_, fx.params["speed"] * 400, fx.params["flex"] * 100, fx.params["humanize"] * 100))
-check("六種風格的數字跟怕怕給的圖一樣", not bad, str(bad))
+    if "（%d／%d／%d）" % (r_, f_, h_) not in a.tune_ref.get() or a.tune_ref.get() not in app.TUNE_REF or n_ not in a.tune_ref.get():
+        bad.append((n_, a.tune_ref.get()))
+check("圖上六種的數字一樣，細調的清單看得到是哪一種", not bad, str(bad))
 st_ = []
 for n_ in ("自然修音", "通用型", "流行網感"):
     a.pick_tune(n_); st_.append((fx.params["strength"], fx.params["tol"], fx.params["speed"]))
-check("自然修音 → 通用型 → 流行網感：一種比一種修得滿、快", st_[0][0] < st_[1][0] < st_[2][0] and st_[0][1] > st_[1][1] > st_[2][1] and st_[0][2] > st_[1][2] > st_[2][2], str(st_))
+check("自然 1 → 2 → 3：一種比一種修得滿、快", st_[0][0] < st_[1][0] < st_[2][0] and st_[0][1] > st_[1][1] > st_[2][1] and st_[0][2] > st_[1][2] > st_[2][2], str(st_))
 a.clear_fx(); a.fx_tweaks.pop("sing", None); a.preset("sing")
-check("直接按「自然修音」按鈕＝選單的自然修音", a.tune_now() == "自然修音" and a.tune_var.get() == "自然修音")
+check("直接按「自然修音」按鈕＝自然 1", a.tune_now() == "自然修音" and a.tune_lbl.cget("text") == "自然 1")
 a.fxv["retune"].set(123); a.on_tweak("retune")
-check("自己轉過旋鈕：選單顯示「自己調的」", a.tune_now() == app.TUNE_CUSTOM and a.tune_var.get() == app.TUNE_CUSTOM)
-a.reset_tweaks("sing"); a.pick_tune("電鰻"); a.preset("talk")
-check("換成說話：選單回到「選修音風格」", a.tune_var.get() == app.TUNE_NONE)
-a.reset_tweaks("electro"); a.el_style.set("電音"); a.clear_fx()
+check("自己轉過旋鈕：顯示「自己調」", a.tune_now() == app.TUNE_CUSTOM and a.tune_lbl.cget("text") == "自己調")
+near = [float(a.tune_lv.get())]
+a.fxv["retune"].set(38); a.on_tweak("retune"); near.append(float(a.tune_lv.get()))
+a.preset("electro"); a.fxv["retune"].set(17); a.on_tweak("retune"); near.append(float(a.tune_lv.get()))
+check("自己調的時候，滑桿停在最接近的那一格", near == [1, 3, 4] and a.tune_lbl.cget("text") == "自己調", str(near))
+a.reset_tweaks("electro"); a.preset("sing")
+# 真的用滑鼠：點右邊的空軌＝往右一格，抓著拉到底＝電 5，拉回最左邊＝關
+a.nb.select(0); a.reset_tweaks("sing"); a.pick_tune(""); root.update()
+sc_ = a.tune_scale; w_, h_ = sc_.winfo_width(), sc_.winfo_height()
+def click(x):
+    sc_.event_generate("<ButtonPress-1>", x=x, y=h_ // 2); sc_.event_generate("<ButtonRelease-1>", x=x, y=h_ // 2); root.update()
+click(w_ - 4); r1 = a.tune_lbl.cget("text"); click(w_ - 4); r2 = a.tune_lbl.cget("text")
+x0 = next(x for x in range(w_) if "slider" in str(sc_.identify(x, h_ // 2))) + 4
+sc_.event_generate("<ButtonPress-1>", x=x0, y=h_ // 2)
+path_ = []
+for x in list(range(x0, w_ + 20, 3)):
+    sc_.event_generate("<B1-Motion>", x=x, y=h_ // 2); path_.append(a.tune_lbl.cget("text"))
+r3 = a.tune_lbl.cget("text")
+for x in list(range(w_ + 20, -20, -3)):
+    sc_.event_generate("<B1-Motion>", x=x, y=h_ // 2)
+sc_.event_generate("<ButtonRelease-1>", x=0, y=h_ // 2); root.update()
+check("用滑鼠點、拉修音滑桿都對，拉的時候一格一格不會跳過", (r1, r2, r3) == ("自然 1", "自然 2", "電 5") and a.tune_lbl.cget("text") == "關" and a.active_preset == "talk"
+      and [t for i, t in enumerate(path_) if i == 0 or t != path_[i - 1]] == ["自然 2", "自然 3", "電 1", "電 2", "電 3", "電 4", "電 5"], str((r1, r2, r3, path_)))
+a.open_mixer("fx"); root.update(); a.pick_tune_ref(list(app.TUNE_REF)[4]); root.update()
+check("細調的清單選「說唱電感」：馬上換過去", a.active_preset == "electro" and a.tune_lbl.cget("text") == "電 2")
+a.nb.select(0); a.reset_tweaks("sing"); a.reset_tweaks("electro"); a.el_style.set("電音"); a.clear_fx()
+
+# 抓拉桿的邊邊：不會先跳一下（全部的拉桿）
+def scales_in(w):
+    out = [w] if isinstance(w, app.ttk.Scale) and w.winfo_width() > 20 and "disabled" not in w.state() else []
+    for c_ in w.winfo_children():
+        out += scales_in(c_)
+    return out
+a.preset("talk"); a.nb.select(0); root.update(); jumped = []; n_sc = 0
+for sc_ in scales_in(root.nametowidget(a.nb.tabs()[0])):
+    lo, hi, v0, h_ = float(sc_.cget("from")), float(sc_.cget("to")), float(sc_.get()), sc_.winfo_height()
+    xs = [x for x in range(sc_.winfo_width()) if "slider" in str(sc_.identify(x, h_ // 2))]
+    if not xs or hi <= lo:
+        continue
+    n_sc += 1
+    for x in (xs[0] + 1, xs[-1] - 1):
+        sc_.event_generate("<ButtonPress-1>", x=x, y=h_ // 2); sc_.event_generate("<B1-Motion>", x=x, y=h_ // 2)
+        sc_.event_generate("<ButtonRelease-1>", x=x, y=h_ // 2); root.update()
+        if abs(float(sc_.get()) - v0) > (hi - lo) * 0.02:
+            jumped.append((str(sc_), v0, float(sc_.get())))
+            sc_.set(v0); root.update()
+check("抓拉桿的左邊、右邊都不會先跳一下（主畫面 %d 條）" % n_sc, n_sc >= 10 and not jumped, str(jumped))
+a.clear_fx()
 
 # ✨ 黃金 EQ
 GK = {k: (k if k in ("silk", "bloom") else "gq_" + k) for k in app.GOLD_KEYS}
@@ -151,7 +215,6 @@ for st in ["微電", "電音", "強電", "爆電（最強）"]:
     a.el_style.set(st); a.apply()
     levels.append((fx.params["speed"], fx.params["electro_fx"], fx.params["metal"]))
 check("電音 4 級由弱到強", levels[0][0] > levels[1][0] and levels[2][2] > levels[1][2] and levels[3][2] > levels[2][2], str(levels))
-check("修音風格選單：隨時都可以選", str(a.cb_style.cget("state")) == "readonly")
 check("電音已包含人聲修飾音色（不用另外選）", fx.params["color"] == "人聲修飾")
 a.preset("electro")
 check("再按電音：關掉", fx.params["mode"] == "off")
@@ -292,18 +355,18 @@ check("存設定是先寫好再換上去（不會留下暫存檔）", not os.pat
 a.clear_fx()
 # 一鍵 CD 質感：只動混響和人聲質感，不動效果和變聲
 a.preset("talk"); card1 = a.card.get()
-a.apply_cd_template(ask=False)
+a.apply_style("CD")
 check("一鍵 CD 質感：混響 A＝CD 絲滑板式 20%、B／C 歸零", a.rv[0]["type"].get() == "CD 絲滑板式" and abs(fx.params["rv1_mix"] - 0.20) < 1e-6
       and fx.params["rv2_mix"] == 0 and fx.params["rv3_mix"] == 0)
 check("一鍵 CD 質感：響度、清晰度、厚度、加寬、避讓打開", fx.params["loud"] == 0.5 and fx.params["clarity"] == 0.4
       and fx.params["thick"] == 0.25 and fx.params["widen"] == 0.6 and fx.params["duck"] == 0.3)
-check("一鍵 CD 質感：效果和變聲不變", a.active_preset == "talk" and a.card.get() == card1)
+check("一鍵 CD 質感：修音也一起配好（自然 2），變聲不變", a.tune_now() == "通用型" and a.card.get() == card1)
 # 一鍵（小按鈕）
 check("一鍵有 10 種風格（CD、古風、說唱、甜歌…）", len(a.style_btns) == 10 and all(k in a.style_btns for k in ("CD", "古風", "說唱", "甜歌", "流行", "抒情", "悲傷")))
 a.apply_style("古風")
 check("一鍵古風：混響 A＝大廳 21.25%（以前的 25%×85%，直接固定）、C＝教堂", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1
       and abs(fx.params["rv1_mix"] - 0.25 * 0.85) < 1e-6 and abs(fx.params["rv2_mix"] - 0.10 * 0.85) < 1e-6 and abs(fx.params["rv3_mix"] - 0.03 * 0.85) < 1e-6 and fx.params["rv3_type"] == app.REVERB_NAMES.index("教堂") + 1)
-check("一鍵古風：人聲質感也換了、效果和變聲不動", fx.params["widen"] == 0.7 and a.active_preset == "talk" and a.card.get() == card1)
+check("一鍵古風：人聲質感、修音也換了，變聲不動", fx.params["widen"] == 0.7 and a.tune_lbl.cget("text") == "自然 1" and a.card.get() == card1)
 a.apply_style("說唱")
 check("一鍵說唱（公式）：板式混響＋300 ms 回音、C 關掉、說唱音色", fx.params["rv1_type"] == app.REVERB_NAMES.index("人聲板") + 1
       and fx.params["rv2_type"] == app.REVERB_NAMES.index("回音") + 1 and fx.params["rv2_pre"] == 60 and fx.params["rv3_mix"] == 0
@@ -317,13 +380,17 @@ a.undo_style()
 a.undo_style()
 check("↶ 再復原：回到按古風之前（CD）", a.rv[0]["type"].get() == "CD 絲滑板式" and fx.params["loud"] == 0.5)
 a.clear_fx()
-dry_loud = fx.params["loud"]
+a.polish["loud"].set(35); a.apply(); dry_ = dict(a._polish_now())
 a.apply_style("悲傷")
-check("無效果時按一鍵：不動無效果自己的人聲質感", fx.params["loud"] == dry_loud and all(fx.params["rv%d_mix" % (i + 1)] == 0 for i in range(3)))
-a.polish["loud"].set(35); a.apply(); a.reset_polish()
+check("無效果時按一鍵：馬上聽得到（混響、質感、修音整組打開）", a.active_preset == "sing" and fx.params["mode"] == "natural"
+      and fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1 and fx.params["rv1_mix"] > 0.2 and fx.params["loud"] == 0.4)
+a.clear_fx()
+check("再按無效果：自己那組人聲質感完全沒被一鍵改到、混響關掉", a._polish_now() == dry_ and fx.params["loud"] == 0.35 and all(fx.params["rv%d_mix" % (i + 1)] == 0 for i in range(3)))
+a.reset_polish()
 check("↺ 歸零：無效果那組人聲質感歸零", fx.params["loud"] == 0)
+a.apply_style("流行"); a.undo_style()
+check("↶ 復原：從無效果按的一鍵，回到無效果", a.active_preset is None and all(fx.params["rv%d_mix" % (i + 1)] == 0 for i in range(3)) and fx.params["mode"] == "off")
 a.preset("talk")
-check("無效果時按的風格：切到說話就聽得到", fx.params["rv1_type"] == app.REVERB_NAMES.index("大廳") + 1 and fx.params["loud"] == 0.4)
 check("一鍵悲傷：混響也固定成以前的 85%", abs(fx.params["rv1_mix"] - 0.25 * 0.85) < 1e-6 and abs(fx.params["rv2_mix"] - 0.10 * 0.85) < 1e-6)
 # 更多／自己選按鈕
 check("新的「破碎感」「御姐說唱」先放在更多裡（不在按鈕上）", "破碎感" in app.ONE_CLICK and "御姐說唱" in app.ONE_CLICK
@@ -358,9 +425,8 @@ check("一鍵一排 5 個、兩排（10 個按鈕，沒有空白格）", cols ==
 a.apply_style("御姐說唱")
 check("御姐說唱：短回音＋一點房間，御姐音色、溫暖打開", fx.params["rv1_type"] == app.REVERB_NAMES.index("回音") + 1 and abs(fx.params["rv1_mix"] - 0.14) < 1e-6
       and fx.params["rv2_type"] == app.REVERB_NAMES.index("房間") + 1 and fx.params["tone"] == app.TONE_NAMES.index("御姐") and abs(fx.params["warm"] - 0.45) < 1e-9)
-check("鎖那一行看得到現在的音色", "音色 御姐" in a.btn_locks.cget("text") if hasattr(a, "btn_locks") else False, a.btn_locks.cget("text"))
 a.apply_style("甜歌")
-check("換成別的一鍵：音色回到原本、溫暖關掉（不會留著上一個的）", fx.params["tone"] == 0 and fx.params["warm"] == 0 and "音色" not in a.btn_locks.cget("text"))
+check("換成別的一鍵：音色回到原本、溫暖關掉（不會留著上一個的）", fx.params["tone"] == 0 and fx.params["warm"] == 0)
 a.undo_style()
 check("↶ 復原：音色、溫暖也一起回來", fx.params["tone"] == app.TONE_NAMES.index("御姐") and abs(fx.params["warm"] - 0.45) < 1e-9)
 a.clear_fx()
@@ -378,13 +444,42 @@ for k, st in app.ONE_CLICK.items():
             bad.append((k, "混響 " + t))
     if fx.params["tone"] != app.TONE_NAMES.index(st.get("tone", "原本")) or any(abs(fx.params[p] - st["polish"].get(p, 0) / 100) > 1e-6 for p in ("loud", "warm", "widen")):
         bad.append((k, "質感"))
+    want_ = st["tune"] or None
+    if a.tune_now() != want_ or a.active_preset != ("talk" if not want_ else app.TUNE_STYLES[want_][0]) or a.tune_text(want_) not in a.msg.cget("text"):
+        bad.append((k, "修音", a.tune_now(), a.active_preset))
     if app.name_width(k) > app.CUSTOM_NAME_MAX:
         bad.append((k, "名字太長"))
-check("全部 %d 個一鍵：混響、音色、質感都正確送出" % len(app.ONE_CLICK), not bad and len(app.ONE_CLICK) == 14, str(bad))
+check("全部 %d 個一鍵：混響、音色、質感、修音整組都正確送出" % len(app.ONE_CLICK), not bad and len(app.ONE_CLICK) == 14, str(bad))
 check("不要的一鍵拿掉了，新的只有深夜電台、耳邊", app.ONE_CLICK_NEW == ["深夜電台", "耳邊"] and not {"KTV", "演唱會", "空靈", "戲腔", "復古"} & set(app.ONE_CLICK)
       and "空靈" not in app.REVERB_NAMES)
+# 說唱帶電音 → 換別的一鍵會跟著換掉；自己按的電音、電話、機器人 → 一鍵不會關掉
+a.apply_style("說唱"); r1 = a.active_preset; a.apply_style("抒情")
+check("說唱的電音是一鍵帶的：換成抒情就變自然 1", r1 == "electro" and a.active_preset == "sing" and a.tune_lbl.cget("text") == "自然 1")
+bad = []
+for k in ("electro", "phone", "machine", "robot"):
+    a.clear_fx(); a.preset(k); a.apply_style("流行")
+    if a.active_preset != k or fx.params["tone"] != app.TONE_NAMES.index("流行") or "照樣開著" not in a.msg.cget("text"):
+        bad.append((k, a.active_preset, a.msg.cget("text")))
+check("自己按了電音、電話、答錄機、機器人：一鍵只換混響和音色，效果照樣開著", not bad, str(bad))
+a.clear_fx(); a.preset("talk"); a.pick_tune("爆電（最強）"); a.apply_style("CD"); r1 = a.active_preset; a.undo_style()
+check("自己拉到電 5：一鍵也不會關掉，復原後還是電 5", r1 == "electro" and a.tune_lbl.cget("text") == "電 5")
+a.reset_tweaks("electro"); a.el_style.set("電音"); a.preset("talk")
+# 以前的習慣是「按一鍵 → 再按自然修音」：第一次按不會突然關掉
+a.clear_fx(); a.apply_style("流行"); a.preset("sing"); r1 = (a.active_preset, a.msg.cget("text")); a.preset("sing"); r2 = a.active_preset
+check("按一鍵再按亮著的效果：第一次不會關掉（有說明），再按一次才關", r1[0] == "sing" and "已經開著了" in r1[1] and r2 is None, str((r1, r2)))
+a.preset("sing"); a.apply_style("流行"); a.preset("sing")
+check("自然修音是自己按的：再按就直接關", a.active_preset is None)
+a.apply_style("深夜電台"); a.clear_fx(); lit0 = [k for k, b in a.style_btns.items() if b.cget("bg") == app.C_ACCENT]
+a.apply_style("流行"); a.clear_fx(); lit1 = [k for k, b in a.style_btns.items() if b.cget("bg") == app.C_ACCENT]
+a.preset("talk"); lit2 = [k for k, b in a.style_btns.items() if b.cget("bg") == app.C_ACCENT]
+check("無效果時一鍵不亮，按回說話就亮回來", not lit0 and not lit1 and lit2 == ["流行"], str((lit0, lit1, lit2)))
+a.preset("phone"); a.fxv["eq_mid"].set(3); a.on_tweak("eq_mid"); a.preset("talk"); a.apply_style("CD")
+a.preset("phone"); a.fxv["eq_mid"].set(5); a.on_tweak("eq_mid"); a.undo_style()
+check("↶ 復原：回到說話，電話自己調的不會被改掉", a.active_preset == "talk" and a.fx_tweaks["phone"]["eq_mid"] == 5)
+a.reset_tweaks("phone")
 a.apply_style("御姐說唱")
 # 自己調好 → 按空白格取名字 → 變成自己的一鍵
+a.pick_tune("流行網感"); a.fxv["eq_hi"].set(4); a.on_tweak("eq_hi")
 a.rv[0]["type"].set("人聲板"); a.rv[0]["mix"].set(33); a.rv[0]["size"].set(61); a.rv[1]["mix"].set(7)
 a.polish["loud"].set(42); a.deess.set(37); a.apply()
 check("名字太長不行", a.save_custom_style("怕怕專屬一號") is not None)
@@ -398,6 +493,11 @@ a.apply_style("怕怕一")
 check("按自己的一鍵：混響每個旋鈕都回來", a.rv[0]["type"].get() == "人聲板" and float(a.rv[0]["mix"].get()) == 33
       and float(a.rv[0]["size"].get()) == 61 and abs(fx.params["rv2_mix"] - 0.07) < 1e-6)
 check("按自己的一鍵：人聲質感、去齒音也回來", fx.params["loud"] == 0.42 and abs(fx.params["deess"] - 0.37) < 1e-9)
+check("按自己的一鍵：修音也照存的時候（自然 3、高音 +4）", a.tune_now() == "流行網感" and fx.params["eq_hi"] == 4)
+old_ = a.custom_styles(); old_["舊的"] = {k: v for k, v in old_["怕怕一"].items() if k != "tune_full"}; a._store_custom(old_)      # 以前存的一鍵沒有修音
+a.clear_fx(); a.apply_style("舊的"); r1 = a.active_preset; a.pick_tune("通用型"); a.apply_style("舊的")
+check("以前自己存的一鍵：無效果時切到說話才聽得到；有開修音就不動", r1 == "talk" and a.tune_now() == "通用型" and fx.params["loud"] == 0.42)
+old_ = a.custom_styles(); del old_["舊的"]; a._store_custom(old_); a.reset_tweaks("sing"); a.apply_style("怕怕一")
 check("改名", a.rename_custom_style("怕怕一", "說唱一") is None and "說唱一" in a.style_btns and "怕怕一" not in a.style_btns)
 a.polish["loud"].set(55); a.apply(); a.overwrite_custom_style("說唱一")
 a.polish["loud"].set(10); a.apply(); a.apply_style("說唱一")
@@ -417,6 +517,8 @@ for k in app.ONE_CLICK:
 for k in list(app.PRESETS) + ["talk"]:
     a.preset(k) if a.active_preset != k else None
     jump += [k] if _h() != h0 else []
+for k in range(len(app.TUNE_LIST), -1, -1):
+    a.on_tune(k); jump += ["修音 %d" % k] if _h() != h0 else []
 a.clear_fx(); jump += ["無效果"] if _h() != h0 else []
 a.preset("talk"); a.apply_style("CD")
 check("按任何效果、一鍵：視窗高度不會跳", not jump, "基準 %d px、會跳的：%s" % (h0, jump))
@@ -608,7 +710,7 @@ check("畫面更新出錯也不會整個停掉（下一次更新照樣排好）"
 check("↺ 歸零在「人聲質感」標題旁邊", any("人聲質感" in str(w.cget("text")) for w in a.btn_polish_reset.master.winfo_children()
                                     if isinstance(w, tk.Label)))
 a.undo_style()
-a.apply_cd_template(ask=False)
+a.apply_style("CD")
 a.save_scene("CD 測試")
 for k in app.POLISH:
     a.polish[k].set(0)
@@ -780,7 +882,7 @@ a.gate_lock.set(False); a.on_gate_lock(); a.gate.set(40); a.apply()
 check("降噪解鎖後可以再調", abs(fx.params["gate"] - 0.4) < 1e-9)
 a.deess.set(33); a.polish["duck"].set(22); a.apply()
 a.lock_on["deess"].set(True); a.on_lock("deess"); a.lock_on["duck"].set(True); a.on_lock("duck")
-a.apply_style("御姐說唱"); a.preset("electro"); a.clear_fx(); a.preset("talk"); a.undo_style(); a.apply()
+a.apply_style("御姐說唱"); a.preset("electro"); a.clear_fx(); a.preset("talk"); a.undo_style(); a.apply_style("說唱"); a.apply()
 check("去齒音、避讓鎖住：一鍵、換效果、無效果、復原都不會改到", abs(fx.params["deess"] - 0.33) < 1e-9 and abs(fx.params["duck"] - 0.22) < 1e-9,
       "deess=%.2f duck=%.2f" % (fx.params["deess"], fx.params["duck"]))
 check("鎖住的值會存起來（下次打開也一樣）", abs(float(a.lock_val["deess"].get()) - 33) < 1e-9 and abs(float(a.lock_val["duck"].get()) - 22) < 1e-9)

@@ -201,10 +201,10 @@ class MixerPage(tk.Frame):
                 self._title("效果細調　" + a.preset_names[p], "只影響「%s」，會自動記住，切到別的效果再切回來還在。" % a.preset_names[p])
                 if p in ("electro", "sing"):
                     row = tk.Frame(ed, bg=EDIT_BG); row.pack(anchor="w", pady=(8, 0))
-                    label(row, "修音風格：", 9).pack(side="left")
-                    cb = ttk.Combobox(row, textvariable=a.tune_var, values=a.tune_names, state="readonly", width=14)      # 跟主畫面是同一個選單
+                    label(row, "修音：", 9).pack(side="left")
+                    cb = ttk.Combobox(row, textvariable=a.tune_ref, values=a.tune_refs, state="readonly", width=30)      # 主畫面「修音」滑桿的每一格
                     cb.pack(side="left")
-                    cb.bind("<<ComboboxSelected>>", lambda e: (a.pick_tune(a.tune_var.get()), self.open_editor("fx")))
+                    cb.bind("<<ComboboxSelected>>", lambda e: (a.pick_tune_ref(a.tune_ref.get()), self.open_editor("fx")))
                     self.ref_combo = cb
                 items = []
                 for key in a.edit_keys(p):
@@ -241,24 +241,16 @@ class MixerPage(tk.Frame):
         elif kind == "polish":
             self._title("人聲質感", ("現在調的是「無效果」自己的一組。" if a.active_preset is None else "現在調的是效果共用的一組（無效果另外一組）。") + "都是 0＝不改變原本的聲音。降噪所有效果共用。")
             cbk = lambda: a.apply_live()
-            row = tk.Frame(ed, bg=EDIT_BG); row.pack(anchor="w", pady=(8, 0))
-            label(row, "音色：", 9).pack(side="left")
-            cb = ttk.Combobox(row, textvariable=a.tone, values=a.tone_names, state="readonly" if a.active_preset else "disabled", width=8)
-            cb.pack(side="left")
-            cb.bind("<<ComboboxSelected>>", lambda e: a.apply())
-            label(row, "整體聲音的個性，疊在變聲後面（變聲不會動到）；無效果時不作用", 8, SUB).pack(side="left", padx=(8, 0))
             self._knob_grid(ed, [
                 ("loud", a.polish["loud"], 0, 100, "響度", "{:.0f}%", 0, 1, cbk),
                 ("clarity", a.polish["clarity"], 0, 100, "清晰度", "{:.0f}%", 0, 1, cbk),
                 ("thick", a.polish["thick"], 0, 100, "厚度", "{:.0f}%", 0, 1, cbk),
                 ("widen", a.polish["widen"], 0, 100, "加寬（耳機）", "{:.0f}%", 0, 1, cbk),
-                ("warm", a.polish["warm"], 0, 100, "溫暖", "{:.0f}%", 0, 1, cbk),
                 ("deess", a.deess, 0, 100, "去齒音", "{:.0f}%", 40, 1, cbk),
                 ("gate", a.gate, 0, 100, "降噪", "{:.0f}%", 0, 1, cbk),
             ])
-            label(ed, "響度＝自動把音量穩住　清晰度＝去悶＋空氣感　厚度＝更飽滿　加寬＝左右變寬（耳機）　溫暖＝厚一點、有一點磁性　去齒音＝壓住嘶嘶聲",
+            label(ed, "響度＝自動把音量穩住　清晰度＝去悶＋空氣感　厚度＝更飽滿　加寬＝左右變寬（耳機）　去齒音＝壓住嘶嘶聲",
                   8, SUB, wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
-            small_button(ed, "✨ 一鍵 CD 質感", a.apply_cd_template, size=9).pack(anchor="w", pady=(10, 0))
         self.refresh()
 
     # ---- 黃金 EQ：左邊「加一點」、右邊「減一點」，照怕怕給的圖取名字
