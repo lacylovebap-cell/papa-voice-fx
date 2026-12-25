@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import sys
+import time
 import traceback
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -622,6 +623,7 @@ class App:
         self.tune_lv = tk.DoubleVar(value=0)       # 主畫面「修音」滑桿：0＝關、1～8＝TUNE_LIST 第幾個（由目前的效果決定，不用存）
         self.tune_ref = tk.StringVar(value="")     # 細調裡的參考清單現在選到哪個
         self._fx_auto = False                      # 目前的效果是一鍵帶進來的（不是自己按的）→ 下一個一鍵可以換掉它
+        self._fx_auto_t = -99.0                    # 上次一鍵換效果的時間
         self.el_style = self.var("el_style3", "電音")
         if self.el_style.get() not in EL_STYLES:
             self.el_style.set("電音")
@@ -1697,7 +1699,8 @@ class App:
     def preset(self, name):
         """效果：再按一次同一顆＝關閉（聲卡變音不受影響）。混響不受效果影響。"""
         auto, self._fx_auto = self._fx_auto, False      # 自己按的：之後一鍵不會把電音、電話…關掉
-        if auto and self.active_preset == name:         # 一鍵剛帶進來的、又按同一顆（以前要按一鍵再按自然修音）：不要突然關掉
+        if auto and self.active_preset == name and time.monotonic() - self._fx_auto_t < 4:
+            # 按完一鍵馬上又按同一顆（以前要按一鍵再按自然修音才有聲音）：不要突然關掉；過 4 秒就跟平常一樣，按一下就關
             self.msg.config(text="「%s」已經開著了（再按一次＝關掉）。" % PRESET_NAMES[name].split(" ", 1)[1], fg=C_SUB)
             return
         if self.active_preset == name:
@@ -2213,6 +2216,7 @@ class App:
         else:
             return False
         self._fx_auto = auto or self.active_preset != p      # 效果是一鍵換的，不是自己按的
+        self._fx_auto_t = time.monotonic()
         return True
 
     def apply_style(self, name):
@@ -2255,7 +2259,7 @@ class App:
         self.btn_style_undo.config(state="normal")
         p = self.active_preset
         t = ("「%s」照樣開著" % PRESET_NAMES[p].split(" ", 1)[1]) if not moved and p in ("electro", "phone", "machine", "robot") else "修音 " + self.tune_text(self.tune_now())
-        self.msg.config(text="⚡ 「%s」換好了：%s。%s" % (name, st["desc"], t), fg=C_SUB)
+        self.msg.config(text="⚡ 換成「%s」了（%s）。%s。" % (name, t, st["desc"]), fg=C_SUB)
         if hasattr(self, "mixer") and self.mixer.editing and self.mixer.editing[0] in ("rv", "polish"):
             self.mixer.open_editor(*self.mixer.editing)
 

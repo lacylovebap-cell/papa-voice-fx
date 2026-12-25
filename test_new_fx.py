@@ -197,6 +197,10 @@ CHG = {"機器人": dict(mode="robot", robot_fx=1.0, metal=0.6, comp=0.55, eq_hi
        "一鍵（回音＋御姐）": dict(rv1_type=7, rv1_mix=0.14, rv1_size=0.0, rv1_pre=22.0, tone=1, warm=0.45, loud=0.65, thick=0.7, clarity=0.15),
        "一鍵流行": dict(rv1_type=3, rv1_mix=0.087, rv1_size=0.51, rv1_bright=0.6, rv1_pre=15.0, rv1_lowcut=150.0, tone=4, clarity=0.0, thick=0.1),
        "一鍵說唱": dict(rv1_type=3, rv1_mix=0.047, rv1_size=0.63, rv1_bright=0.55, rv1_pre=0.0, rv1_lowcut=150.0, tone=5, clarity=0.0, thick=0.1, widen=0.3),
+       "一鍵整組：流行＋自然 3": dict(mode="natural", speed=35 / 400, flex=.25, humanize=.8, strength=1.0, tol=.03, color="人聲修飾", rv1_type=3, rv1_mix=0.087,
+                                rv1_size=0.51, rv1_bright=0.6, rv1_pre=15.0, rv1_lowcut=150.0, tone=4, clarity=0.0, thick=0.1),
+       "一鍵整組：說唱＋電 2": dict(mode="electro", speed=10 / 400, flex=.05, humanize=.1, strength=1.0, tol=0.0, color="人聲修飾", rv1_type=3, rv1_mix=0.047,
+                               rv1_size=0.63, rv1_bright=0.55, rv1_pre=0.0, rv1_lowcut=150.0, tone=5, clarity=0.0, thick=0.1, widen=0.3),
        "黃金 EQ 建議值": SUG, "黃金 EQ 全開": {k: 1.0 for k in GOLD},
        "同一種混響換設定": dict(rv1_size=0.95, rv1_bright=0.8, rv1_pre=60.0, rv1_lowcut=300.0, rv1_width=0.4),
        "無效果": dict(comp=0.0, loud=0.0, clarity=0.0, thick=0.0, widen=0.0, eq_mid=0.0, eq_hi=0.0, rv1_mix=0.0)}

@@ -466,7 +466,9 @@ check("自己拉到電 5：一鍵也不會關掉，復原後還是電 5", r1 == 
 a.reset_tweaks("electro"); a.el_style.set("電音"); a.preset("talk")
 # 以前的習慣是「按一鍵 → 再按自然修音」：第一次按不會突然關掉
 a.clear_fx(); a.apply_style("流行"); a.preset("sing"); r1 = (a.active_preset, a.msg.cget("text")); a.preset("sing"); r2 = a.active_preset
-check("按一鍵再按亮著的效果：第一次不會關掉（有說明），再按一次才關", r1[0] == "sing" and "已經開著了" in r1[1] and r2 is None, str((r1, r2)))
+check("按完一鍵馬上又按亮著的效果：第一次不會關掉（有說明），再按一次才關", r1[0] == "sing" and "已經開著了" in r1[1] and r2 is None, str((r1, r2)))
+a.clear_fx(); a.apply_style("流行"); a._fx_auto_t -= 5; a.preset("sing")
+check("按完一鍵過了 4 秒：按亮著的效果就直接關", a.active_preset is None)
 a.preset("sing"); a.apply_style("流行"); a.preset("sing")
 check("自然修音是自己按的：再按就直接關", a.active_preset is None)
 a.apply_style("深夜電台"); a.clear_fx(); lit0 = [k for k, b in a.style_btns.items() if b.cget("bg") == app.C_ACCENT]
