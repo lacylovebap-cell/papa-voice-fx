@@ -4,13 +4,15 @@
 
 namespace papa {
 
-// 平常唱歌的音量（慢慢追，大約 1～2 秒）。沒出聲的時候不動，所以停下來再唱不會亂掉。
+// 平常唱歌的音量：剛開始 1.5 秒很快抓到，之後慢慢追（幾秒），所以一句突然唱大聲不會被當成「平常就這麼大聲」。
+// 沒出聲的時候不動，停下來再唱不會亂掉。
 struct LevelAvg {
-    double db = -26;
+    double db = -26, seen = 0;
     bool feed(double l, double dt) {
         if (l < -55) return false;                                  // 沒在唱
         const bool sing = l > db - 20;
-        db += (l - db) * (1 - std::exp(-dt / (!sing ? 10.0 : l > db ? 0.8 : 1.6)));
+        if (sing) seen += dt;
+        db += (l - db) * (1 - std::exp(-dt / (!sing ? 10.0 : seen < 1.5 ? 0.35 : l > db ? 3.0 : 5.0)));
         return sing;
     }
 };
@@ -65,7 +67,7 @@ struct FormulaComp {
     void process(double* y, int n, const CompSet& s, bool on) {
         if (!on && std::fabs(gr) < 0.01 && std::fabs(mk) < 0.01 && std::fabs(g - 1) < 1e-3) { g = 1; dg = gr = mk = 0; return; }
         const double dt = STEP / sr, ka = 1 - std::exp(-dt / (s.att / 1000)), kr = 1 - std::exp(-dt / (s.rel / 1000));
-        const double kl = 1 - std::exp(-dt / 0.004), km = 1 - std::exp(-dt / (on ? 1.2 : 0.03));
+        const double kl = 1 - std::exp(-dt / 0.004), km = 1 - std::exp(-dt / (!on ? 0.03 : avg.seen < 1.5 ? 0.4 : 3.0));
         for (int i = 0; i < n; i++) {
             e += y[i] * y[i];
             g += dg;

@@ -408,7 +408,7 @@ struct Tuner {
             key_timer += dt;
             if (key_timer >= 40 * REF_BLOCK / sr) { key_timer = 0; keyt.update(); }
             // 自然修音：先把顫音抹平再看「這個音」差多少。剛換到新的音看得快，音撐住之後慢慢看得久（顫音就整個留著）
-            double a = 1 - std::exp(-dt / (p.mode == M_NATURAL ? 0.012 + 0.10 * p.speed + 0.12 * p.humanize * held_amt() : 0.08));
+            double a = 1 - std::exp(-dt / (p.mode == M_NATURAL ? 0.012 + 0.10 * p.speed + (0.05 + 0.07 * p.humanize) * held_amt() : 0.08));
             // 正在滑向下一個音（每秒變化 8～15 半音以上；顫音最快大約 10）：先不要動，等到了新的音再看差多少，
             // 不然會照著「上一個音」去修，把人往反方向推
             if (std::fabs(raw - rfast) > 1.5) rfast = raw;
@@ -447,7 +447,7 @@ struct Tuner {
                 double ref = (p.mode == M_NATURAL) ? dsm : det;
                 double dev = std::fabs(target - (ref + cs));
                 // Flex：離目標多遠以內才修（以前 Flex 30 時差 0.4 半音就完全不修，等於沒作用）。滑音經過中間時還是放過
-                double thr = 1.05 - 0.95 * p.flex;
+                double thr = 0.1 + 0.95 * std::pow(std::max(0.0, 1.0 - p.flex), 1.5);      // 0→1.05、20→0.78、30→0.66、60→0.34、100→0.1（半音）
                 wgt = std::min(1.0, std::max(0.0, (thr + 0.15 - dev) / 0.30));
                 want = cs + p.shift + (want - cs - p.shift) * wgt;
             }
@@ -458,7 +458,7 @@ struct Tuner {
                 vt = (p.mode == M_NATURAL) ? v0 : v0 * (1 - p.strength * wgt);
             }
             // Humanize：音撐住之後才放慢。自然修音：先在 0.15 秒內把音帶到位，之後才放慢（以前一開始就慢，還沒修到音就換了）
-            double tau = p.mode == M_NATURAL ? p.speed * 0.2 + p.humanize * 0.3 * held_amt()
+            double tau = p.mode == M_NATURAL ? p.speed * 0.2 + (0.06 + 0.24 * p.humanize) * held_amt()
                                              : p.speed * 0.4 + p.humanize * 0.3 * std::min(1.0, hold_t / 0.35);
             alpha = tau > 0.0005 ? 1 - std::exp(-n / (sr * tau)) : 1.0;
             alpha *= 1 - moving;

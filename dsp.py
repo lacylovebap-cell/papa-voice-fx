@@ -283,7 +283,7 @@ class Tuner:
                 self.keyt.update()
             # 平滑音高：只追「音的中心」，不追顫音與滑音
             nat = p["mode"] == "natural"
-            a = 1 - math.exp(-dt / ((0.012 + 0.10 * p["speed"] + 0.12 * p["humanize"] * self.held_amt()) if nat else 0.08))
+            a = 1 - math.exp(-dt / ((0.012 + 0.10 * p["speed"] + (0.05 + 0.07 * p["humanize"]) * self.held_amt()) if nat else 0.08))
             # 正在滑向下一個音：先不要動，等到了新的音再看差多少（不然會照著上一個音去修，把人往反方向推）
             if abs(raw - self.rfast) > 1.5:
                 self.rfast = raw
@@ -332,7 +332,7 @@ class Tuner:
             if fl > 0:
                 ref = self.dsm if p["mode"] == "natural" else self.det
                 dev = abs(self.target - (ref + cs))
-                thr = 1.05 - 0.95 * fl
+                thr = 0.1 + 0.95 * max(0.0, 1.0 - fl) ** 1.5      # 0→1.05、20→0.78、30→0.66、60→0.34、100→0.1（半音）
                 w = min(1.0, max(0.0, (thr + 0.15 - dev) / 0.30))
                 want = cs + p["shift"] + (want - cs - p["shift"]) * w
             # 自然顫音（dB）：放大／縮小你本身的顫音（0＝不變）；直接作用，不經過修正速度的平滑
@@ -342,7 +342,7 @@ class Tuner:
                 vt = (10 ** (vb / 20) - 1) * min(1.5, max(-1.5, self.det - self.vc))
                 self.vt = vt if p["mode"] == "natural" else vt * (1 - p["strength"] * w)
             # 自然修音：先在 0.15 秒內把音帶到位，之後才放慢
-            tau = (p["speed"] * 0.2 + p["humanize"] * 0.3 * self.held_amt()) if p["mode"] == "natural" else (
+            tau = (p["speed"] * 0.2 + (0.06 + 0.24 * p["humanize"]) * self.held_amt()) if p["mode"] == "natural" else (
                 p["speed"] * 0.4 + p["humanize"] * 0.3 * min(1.0, self.hold_t / 0.35))
             alpha = 1 - math.exp(-n / (self.sr * tau)) if tau > 0.0005 else 1.0
             alpha *= 1 - self.moving

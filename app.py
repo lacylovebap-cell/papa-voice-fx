@@ -164,7 +164,7 @@ ONE_CLICK = {
     # 流行、說唱：照怕怕給的「直播唱歌調音公式」圖（12/25），EQ 和壓縮在音色裡（C++ 的 TONES、TONE_COMP）
     # 流行：板式混響 1.2 秒、預延遲 15 ms、發送量 -18 dB　說唱：板式 1.5 秒、回音 300 ms、發送量 -23 dB
     "流行": dict(desc="照直播調音公式：透亮、有層次，旋律歌都適合",
-               rv=[("人聲板", 8.7, dict(size=68, bright=60, pre=15, lowcut=150))],
+               rv=[("人聲板", 8.7, dict(size=51, bright=60, pre=15, lowcut=150))],
                polish=dict(loud=50, clarity=0, thick=10, widen=50, duck=35), tone="流行"),
     "甜歌": dict(desc="亮亮的、輕輕的板式混響，聲音甜、有空氣感",
                rv=[("人聲板", 13, dict(size=55, bright=75, pre=15, lowcut=250))],
@@ -180,7 +180,7 @@ ONE_CLICK = {
                rv=[("大廳", 21.25, dict(size=85, bright=50, pre=40, lowcut=200)), ("CD 絲滑板式", 8.5, {}), ("教堂", 2.55, dict(lowcut=300))],
                polish=dict(loud=45, clarity=50, thick=20, widen=70, duck=25)),
     "說唱": dict(desc="照直播調音公式：低音厚、咬字清楚，後面跟一下 0.3 秒的回音",
-               rv=[("人聲板", 4.7, dict(size=76, bright=55, pre=0, lowcut=150)), ("回音", 7, dict(size=0, bright=45, pre=60, width=60, lowcut=300))],
+               rv=[("人聲板", 4.7, dict(size=63, bright=55, pre=0, lowcut=150)), ("回音", 7, dict(size=0, bright=45, pre=60, width=60, lowcut=300))],
                polish=dict(loud=50, clarity=0, thick=10, widen=30, duck=45), tone="說唱"),
     "搖滾": dict(desc="短房間＋人聲板，聲音有力、比較亮",
                rv=[("房間", 10, dict(bright=70)), ("人聲板", 5, dict(size=50, bright=70))],

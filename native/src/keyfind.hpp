@@ -7,7 +7,10 @@ namespace papa {
 
 struct KeyFinder {
     static const int LO = 43, N = 42;                     // MIDI 43～84
-    double sr, srd, cr[N], ci[N], nrm[N], zr[N], zi[N], h[12], hs[12];      // h＝聽很久的（45 秒）、hs＝最近的（10 秒）
+    static const int RECENT = 180;                        // 最近 9 秒（一格 50 ms）
+    double sr, srd, cr[N], ci[N], nrm[N], zr[N], zi[N], h[12];      // h＝聽很久的（越久以前越不重要，45 秒剩一半）
+    float ring[RECENT][12]; int rp = 0, rn = 0;           // 最近 9 秒：副歌升 key 時很快就發現
+    int cand = -1, cand_n = 0;                            // 最近看起來像哪個別的調、連續幾次（一次 0.5 秒）
     double acc = 0, lp = 0, tfr = 0, tkey = 0, heard = 0, quiet = 0, conf = 0;
     int cnt = 0, dec = 6, key = -1, mask = 0;             // mask：12 個音裡哪些准（第 0 位＝C）
     explicit KeyFinder(double s = 48000) : sr(s) {
@@ -20,7 +23,8 @@ struct KeyFinder {
     }
     void reset() {
         for (int k = 0; k < N; k++) zr[k] = zi[k] = 0;
-        for (int i = 0; i < 12; i++) h[i] = hs[i] = 0;
+        for (int i = 0; i < 12; i++) h[i] = 0;
+        rp = rn = cand_n = 0; cand = -1;
         acc = lp = tfr = tkey = heard = quiet = conf = 0; cnt = 0; key = -1; mask = 0;
     }
     void frame() {                                        // 每 50 ms：這一刻有哪些音
@@ -28,7 +32,7 @@ struct KeyFinder {
         for (int k = 0; k < N; k++) { e[k] = std::sqrt(zr[k] * zr[k] + zi[k] * zi[k]) * nrm[k]; mx = std::max(mx, e[k]); }
         if (mx < 0.0008) { quiet += 0.05; if (quiet > 4.0 && heard > 0) reset(); return; }     // 歌停了 4 秒：下一首重新判斷
         quiet = 0;
-        const double d = std::pow(0.5, 0.05 / 45.0), ds = std::pow(0.5, 0.05 / 10.0);
+        const double d = std::pow(0.5, 0.05 / 45.0);
         double c[12] = {0}, sum = 1e-9;
         for (int k = 0; k < N; k++) {
             const double a = k > 0 ? e[k - 1] : 0, b = k + 1 < N ? e[k + 1] : 0;
@@ -36,7 +40,8 @@ struct KeyFinder {
             const double v = std::sqrt(e[k] / mx) * (k < 17 ? 1.3 : 1.0);                       // 低音（根音）重要一點
             c[(LO + k) % 12] += v; sum += v;
         }
-        for (int i = 0; i < 12; i++) { h[i] = h[i] * d + c[i] / sum; hs[i] = hs[i] * ds + c[i] / sum; }
+        for (int i = 0; i < 12; i++) { h[i] = h[i] * d + c[i] / sum; ring[rp][i] = (float)(c[i] / sum); }
+        rp = (rp + 1) % RECENT; rn = std::min(rn + 1, (int)RECENT);
         heard += 0.05;
     }
     static int score(const double* hh, double* sc) {      // 12 個大調各有多像（小調算在它的關係大調）
@@ -56,12 +61,16 @@ struct KeyFinder {
     }
     void decide() {
         if (heard < 3.0) return;
-        double sl[12], ss[12];
+        double sl[12], ss[12], hs[12] = {0};
+        for (int k = 0; k < rn; k++) for (int i = 0; i < 12; i++) hs[i] += ring[k][i];
         const int bl = score(h, sl), bs = score(hs, ss);
-        const int far = key < 0 ? 0 : (((bs - key) * 7) % 12 + 12) % 12;                        // 五度圈上隔幾格（1、11＝只差一個音）
         if (key < 0) key = bl;
-        else if (far > 1 && far < 11 && ss[bs] > ss[key] + 0.25) { key = bs; for (int i = 0; i < 12; i++) h[i] = hs[i]; }     // 副歌轉調：最近的跟以前差很多，馬上換
-        else if (sl[bl] > sl[key] + 0.05) key = bl;
+        const int far = (((bs - key) * 7) % 12 + 12) % 12;                                      // 五度圈上隔幾格（1、11＝只差一個音，那個交給 mask）
+        const bool jump = rn >= RECENT && far > 1 && far < 11 && ss[bs] > ss[key] + 0.22;
+        cand_n = jump ? (bs == cand ? cand_n + 1 : 1) : 0; cand = jump ? bs : -1;
+        if (cand_n >= 6) { key = bs; for (int i = 0; i < 12; i++) h[i] = hs[i]; score(h, sl); cand_n = 0; }     // 連續 3 秒都像同一個別的調＝升 key 了
+        else if (sl[bl] > sl[key] + 0.05 && (((bl - key) * 7 % 12 + 12) % 12) % 10 == 1) key = bl;       // 隔壁的調：慢慢修正
+        else if (heard < 20 && sl[bl] > sl[key] + 0.05) key = bl;                               // 剛開始聽：還在找，隨時可以改
         conf = sl[key];
         static const int SC[7] = {0, 2, 4, 5, 7, 9, 11};
         int m = 0; for (int i : SC) m |= 1 << ((key + i) % 12);
