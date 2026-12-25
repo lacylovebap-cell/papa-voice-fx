@@ -62,7 +62,7 @@ a.nb.select(0); root.update()
 main_txt = all_text(root.nametowidget(a.nb.tabs()[0]))
 check("主畫面沒有「修音風格」，也沒有跟一鍵很像的名字", not [t for t in main_txt if any(k in t for k in ("修音風格", "流行網感", "說唱電感", "R&B", "通用型", "電鰻", "音色 "))],
       str([t for t in main_txt if "修音" in t]))
-check("一鍵旁邊寫清楚包含什麼", "混響＋音色＋修音" in main_txt)
+check("一鍵旁邊寫清楚包含什麼", "混響+音色+修音+黃金EQ" in main_txt)
 a.clear_fx()
 check("無效果：修音滑桿在最左邊「關」", float(a.tune_lv.get()) == 0 and a.tune_lbl.cget("text") == "關" and a.tune_now() is None)
 seen = []
@@ -152,40 +152,76 @@ sc_.event_generate("<ButtonRelease-1>", x=xs[-1] - 1, y=h_ // 2); root.update()
 check("拉到底、拉回來：兩頭都到得了，回到原位數值一樣", got == [0, 100, 200, 100], str(got))
 a.clear_fx()
 
-# ✨ 黃金 EQ
+# ✨ 黃金 EQ：分兩組（無效果自己一組、其他效果共用一組）；一鍵會帶適合那種歌的
 GK = {k: (k if k in ("silk", "bloom") else "gq_" + k) for k in app.GOLD_KEYS}
 def gp():
     return {k: round(float(fx.params[e]) * 100, 3) for k, e in GK.items()}
+def gw(g):
+    return {k: float(g.get(k, 0)) for k in app.GOLD_KEYS}
+def page_txt():
+    return " ".join(str(w.cget("text")) for f in a.mixer.editor.winfo_children() for g_ in [f] + f.winfo_children() for w in [g_] + g_.winfo_children() if "text" in w.keys())
 check("黃金 EQ 有 13 項，加上共用的去齒音＝圖上 12 項＋絲滑、餘韻", len(app.GOLD_KEYS) == 13 and set(app.GOLD_SUGGEST) <= set(app.GOLD_KEYS))
+a.clear_fx()
 check("黃金 EQ：預設全部是 0、按鈕不亮（跟沒加一樣）", not any(gp().values()) and not a.gold_active() and a.btn_gold.cget("bg") == app.C_BTN)
 a.gold_toggle(); root.update()
 check("黃金 EQ 還沒調過：按下去先帶去細調頁，聲音不變", a.mixer.editing == ("gold", None) and not a.gold_active() and not any(gp().values()))
-a.gold_suggest()
-check("建議值：放上去就打開，數值正確送出", a.gold_active() and gp() == {k: float(app.GOLD_SUGGEST.get(k, 0)) for k in app.GOLD_KEYS} and a.btn_gold.cget("bg") == app.C_YELLOW)
-for k_ in ("CD", "流行", "說唱", "耳邊"):
-    a.preset("talk") if a.active_preset != "talk" else None
-    a.apply_style(k_)
-g1 = gp(); a.undo_style(); a.pick_tune("流行網感"); a.reset_polish()
-check("一鍵、復原、換效果、歸零：都不會動到黃金 EQ", g1 == gp() == {k: float(app.GOLD_SUGGEST.get(k, 0)) for k in app.GOLD_KEYS})
-a.reset_tweaks("sing"); a.clear_fx()
-check("無效果：黃金 EQ 照樣有（跟自己的聲音走），說明會寫出來", gp()["clear"] == 45 and "黃金 EQ" in a.msg.cget("text"))
+a.gold_suggest(); root.update()
+check("建議值：放上去就打開，數值正確送出", a.gold_active() and gp() == gw(app.GOLD_SUGGEST) and a.btn_gold.cget("bg") == app.C_YELLOW)
+check("細調頁：圖上的名字都在", all(n in page_txt() for n in ("溫暖顆粒", "貼耳", "甜點", "透亮", "空氣感", "低切", "去悶", "去鼻音", "去轟頭", "去盒子音", "去齒音", "去髒感", "絲滑", "餘韻")), page_txt()[:80])
+t0_ = page_txt(); a.preset("talk"); root.update(); t1_ = page_txt()
+check("無效果、效果各自一組：細調頁寫清楚現在是哪一組", "「無效果」自己的一組" in t0_ and "效果共用的一組" in t1_ and not any(gp().values()))
+a.nb.select(0); bad = []
+for k_, st in app.ONE_CLICK.items():
+    a.clear_fx(); a.apply_style(k_)
+    if gp() != gw(st["gold"]) or a.btn_gold.cget("bg") != app.C_YELLOW or "黃金 EQ" not in a.msg.cget("text"):
+        bad.append((k_, gp(), a.msg.cget("text")))
+check("14 個一鍵都帶自己的黃金 EQ，按鈕亮起來", not bad and len({json.dumps(gw(st["gold"])) for st in app.ONE_CLICK.values()}) == 14, str(bad))
+check("一鍵的黃金 EQ 都是一點點（每項最多 60%），不放餘韻（混響份量不變）", all(max(st["gold"].values()) <= 60 and "bloom" not in st["gold"] and set(st["gold"]) <= set(app.GOLD_KEYS) for st in app.ONE_CLICK.values()))
+a.clear_fx()
+check("無效果：自己那組完全沒被一鍵改到，說明會寫出來", gp() == gw(app.GOLD_SUGGEST) and "黃金 EQ" in a.msg.cget("text"))
+a.gold_toggle(); a.clear_fx()
+check("無效果那組關掉：就是乾淨的，數值還留著", not any(gp().values()) and float(a.gold["clear"].get()) == app.GOLD_SUGGEST["clear"] and "其他什麼都沒加" in a.msg.cget("text"), a.msg.cget("text"))
+a.apply_style("流行")
+check("無效果那組關掉，不影響一鍵", gp() == gw(app.ONE_CLICK["流行"]["gold"]))
+a.apply_style("甜歌"); a.undo_style()
+check("↶ 復原：黃金 EQ 也回到按之前", gp() == gw(app.ONE_CLICK["流行"]["gold"]) and a.gold_active())
+a.preset("phone")
+check("換成電話：黃金 EQ 還在（效果共用）", gp() == gw(app.ONE_CLICK["流行"]["gold"]))
+a.preset("talk"); a.gold_toggle(); m1 = a.msg.cget("text"); a.apply_style("甜歌")
+check("自己按關的：一鍵只換數值，不會再打開（有寫出來）", not any(gp().values()) and float(a.gold["sweet"].get()) == app.ONE_CLICK["甜歌"]["gold"]["sweet"]
+      and "一鍵也不會再打開" in m1 and "黃金 EQ 關著" in a.msg.cget("text"), a.msg.cget("text"))
 a.gold_toggle()
-check("按一下關掉：完全不送，數值還留著", not any(gp().values()) and float(a.gold["clear"].get()) == 45 and not a.gold_active())
-check("關掉以後，無效果就是乾淨的", (a.clear_fx(), "其他什麼都沒加" in a.msg.cget("text"))[1], a.msg.cget("text"))
-a.gold_toggle()
-check("再按一次：換回來", gp()["clear"] == 45)
-a.save_scene("測試金"); a.gold_reset()
+check("再按一次：換回來，是目前這個一鍵的", gp() == gw(app.ONE_CLICK["甜歌"]["gold"]))
+a.apply_style("抒情")
+check("打開以後，一鍵又會帶", gp() == gw(app.ONE_CLICK["抒情"]["gold"]))
+a.reset_polish()
+check("↺ 歸零：黃金 EQ 也關掉（有寫出來）", not any(gp().values()) and "黃金 EQ 也關掉了" in a.msg.cget("text"))
+a.apply_style("抒情")
+check("歸零之後再按一鍵：整組都回來", gp() == gw(app.ONE_CLICK["抒情"]["gold"]) and fx.params["loud"] == 0.45)
+a.gold["air"].set(77); a.on_gold(); a.save_custom_style("金一"); a.apply_style("CD"); a.apply_style("金一")
+check("自己存的一鍵：黃金 EQ 照存的時候", gp() == {**gw(app.ONE_CLICK["抒情"]["gold"]), "air": 77.0}, str(gp()))
+a.delete_custom_style("金一")
+# 復原只還原效果那組：之後在無效果調的東西不會不見
+a.preset("talk") if a.active_preset != "talk" else None
+a.apply_style("CD"); a.clear_fx(); a.polish["loud"].set(35); a.gold["near"].set(22); a._gold_turn_on(); a.apply(); a.undo_style(); a.clear_fx()
+check("↶ 復原：無效果自己那組後來調的都還在", fx.params["loud"] == 0.35 and gp()["near"] == 22)
+a.reset_polish(); a.gold_suggest(); a.apply_style("流行")
+a.save_scene("測試金"); a.gold_reset(); a.clear_fx(); a.gold_reset()
 check("全部歸零", not any(gp().values()) and not a.gold_active())
-a.load_scene("測試金")
-check("我的設定：黃金 EQ 也一起存、一起回來", gp()["clear"] == 45 and gp()["silk"] == 50)
+a.load_scene("測試金"); r1 = gp(); a.clear_fx(); r2 = gp()
+check("我的設定：兩組黃金 EQ 都一起存、一起回來", r1 == gw(app.ONE_CLICK["流行"]["gold"]) and r2 == gw(app.GOLD_SUGGEST), str((r1, r2)))
+sc_old = json.loads(json.dumps(a.scenes["測試金"])); sc_old["gold"] = gw(dict(clear=45, silk=50)); sc_old["gold_on"] = 1      # 第 93 版存的：全部共用一組
+sc_old["polish_sets"] = {g: {k: v for k, v in d.items() if not k.startswith("gold_")} for g, d in sc_old["polish_sets"].items()}
+a.scenes["舊存檔"] = sc_old; a.load_scene("舊存檔"); r1 = gp(); a.clear_fx(); r2 = gp()
+check("第 93 版存的「我的設定」：黃金 EQ 兩組都放一樣的", r1 == r2 == gw(dict(clear=45, silk=50)), str((r1, r2)))
 messagebox.askyesno = lambda *x, **k: True
-a.delete_scene("測試金"); a.gold_reset(); a.gold_on.set(0); a.apply()
-a.gold["air"].set(30); a.on_gold(); root.update()
+a.delete_scene("測試金"); a.delete_scene("舊存檔")
+a.gold_reset(); a.gold_on.set(0); a.apply(); a.gold["air"].set(30); a.on_gold(); root.update()
 check("自己拉推桿：自動打開", a.gold_active() and gp()["air"] == 30)
-a.open_mixer("gold"); root.update()
-txt_ = " ".join(w.cget("text") for f in a.mixer.editor.winfo_children() for g_ in [f] + f.winfo_children() for w in g_.winfo_children() if "text" in w.keys())
-check("細調頁：圖上的名字都在", all(n in txt_ for n in ("溫暖顆粒", "貼耳", "甜點", "透亮", "空氣感", "低切", "去悶", "去鼻音", "去轟頭", "去盒子音", "去齒音", "去髒感", "絲滑", "餘韻")), txt_[:80])
-a.gold_reset(); a.gold_on.set(0); a.clear_fx(); a.nb.select(0); root.update()
+for g_ in ("talk", None):
+    a.preset(g_) if g_ else a.clear_fx()
+    a.gold_reset(); a.gold_on.set(0); a.apply()
+a.gold_off.set(0); a.reset_tweaks("sing"); a.reset_tweaks("electro"); a.el_style.set("電音"); a.nb.select(0); root.update()
 
 a.preset("electro")
 check("電音：開啟電音模式", fx.params["mode"] == "electro")

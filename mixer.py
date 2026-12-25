@@ -256,7 +256,8 @@ class MixerPage(tk.Frame):
     # ---- 黃金 EQ：左邊「加一點」、右邊「減一點」，照怕怕給的圖取名字
     def _gold_page(self, ed):
         a = self.app
-        self._title("黃金 EQ", "疊在專屬變聲後面，變聲本身不動；一鍵、換效果都不會改到這裡。0＝沒加。滑鼠移到名字上有說明。")
+        self._title("黃金 EQ", ("現在調的是「無效果」自己的一組，一鍵不會動到。" if a.active_preset is None else "現在調的是效果共用的一組，按一鍵會換成適合那種歌的。")
+                    + "疊在專屬變聲後面，變聲本身不動。0＝沒加，滑鼠移到名字上有說明。")
         row = tk.Frame(ed, bg=EDIT_BG)
         row.pack(anchor="w", pady=(6, 2))
         self.gold_sw = small_button(row, "", a.gold_toggle, size=9)
