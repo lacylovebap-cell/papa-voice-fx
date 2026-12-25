@@ -176,7 +176,7 @@ struct Grain {
             env += (ab - env) * (ab > env ? ku : kd);
             const double pk = env * 1.25 + 1e-4;
             double u = b / pk;
-            u = u / std::sqrt(1 + 0.25 * u * u);                    // 太大的峰頂先收圓，不會破
+            u /= std::sqrt(std::sqrt(1 + u * u * u * u));           // 收在 ±1 以內：下面的泛音公式超過 1 會暴衝，字頭突然變大聲時會「啪」一下
             const double u2 = u * u, t2 = 2 * u2 - 1, t3 = u * (4 * u2 - 3), t4 = 2 * t2 * t2 - 1, t5 = 2 * u * t4 - t3;
             const double z = l2.tick(h2.tick((0.12 * t2 + 0.42 * t3 + 0.26 * t4 + 0.22 * t5) * pk));
             y[i] += z * a * 1.25;
@@ -192,14 +192,15 @@ struct Near {
     explicit Near(double s = 48000) : sr(s) {}
     void process(double* y, int n, double amt) {
         if (amt < 0.001 && std::fabs(up) < 0.01 && std::fabs(g - 1) < 1e-3) { g = 1; dg = up = 0; return; }
-        const double dt = STEP / sr, kl = 1 - std::exp(-dt / 0.020), ku = 1 - std::exp(-dt / 0.060), kd = 1 - std::exp(-dt / 0.010);
+        const double dt = STEP / sr, kr = 1 - std::exp(-dt / 0.005), kl = 1 - std::exp(-dt / 0.020), ku = 1 - std::exp(-dt / 0.060), kd = 1 - std::exp(-dt / 0.005);
         for (int i = 0; i < n; i++) {
             e += y[i] * y[i];
             g += dg;
             y[i] *= g;
             if (++c < STEP) continue;
             c = 0;
-            lv += (e / STEP - lv) * kl; e = 0;
+            const double x = e / STEP; e = 0;
+            lv += (x - lv) * (x > lv ? kr : kl);                    // 字頭突然大聲：馬上收手，不會把字頭也推大
             const double L = 10 * std::log10(lv + 1e-12);
             avg.feed(L, dt);
             const double d = avg.db - 1 - L;                        // 比平常小聲幾 dB
