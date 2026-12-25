@@ -29,7 +29,7 @@ static const ToneBand TONES[NTONES][TONE_NB] = {
     // 說唱：60 Hz 低切、150–400 +2、500–1.5k +1、6k 以上 +2
     {{60, 0, 0.707, 3}, {175, 1.91, 0.61, 0}, {361, 0.86, 2.00, 0}, {1755, 1.02, 0.43, 0}, {4665, 1.91, 0.79, 2}},
 };
-static const double TONE_GAIN[NTONES] = {1.0, 0.80, 0.80, 0.80, 0.89, 0.86};   // 加很多的音色先收一點，換一鍵時不會突然變大聲
+static const double TONE_GAIN[NTONES] = {1.0, 0.76, 0.80, 0.79, 1.01, 0.93};   // 加很多的音色先收一點，換一鍵時不會突然變大聲
 struct Tone {
     double sr; int cur = 0, want = 0; double mix = 0; Biquad b[TONE_NB];
     explicit Tone(double s = 48000) : sr(s) {}
@@ -176,8 +176,8 @@ struct Grain {
             double u = b / pk;
             u = u / std::sqrt(1 + 0.25 * u * u);                    // 太大的峰頂先收圓，不會破
             const double u2 = u * u, t2 = 2 * u2 - 1, t3 = u * (4 * u2 - 3), t4 = 2 * t2 * t2 - 1, t5 = 2 * u * t4 - t3;
-            const double z = l2.tick(h2.tick((0.30 * t2 + 0.42 * t3 + 0.26 * t4 + 0.20 * t5) * pk));
-            y[i] += z * a * 0.36;
+            const double z = l2.tick(h2.tick((0.12 * t2 + 0.42 * t3 + 0.26 * t4 + 0.22 * t5) * pk));
+            y[i] += z * a * 1.25;
         }
     }
 };
@@ -201,7 +201,7 @@ struct Near {
             const double L = 10 * std::log10(lv + 1e-12);
             avg.feed(L, dt);
             const double d = avg.db - 1 - L;                        // 比平常小聲幾 dB
-            double w = d <= 0 ? 0 : std::min(9.0, d * 0.55);
+            double w = d <= 0 ? 0 : std::min(11.0, d * 0.75);
             w *= std::min(1.0, std::max(0.0, (32 - d) / 10.0)) * std::min(1.0, std::max(0.0, (L + 58) / 8.0)) * amt;   // 太小聲就慢慢放手
             up += (w - up) * (w > up ? ku : kd);
             dg = (std::pow(10.0, up / 20) - g) / STEP;
@@ -264,7 +264,7 @@ struct Silk {
                 const double r = 10 * std::log10(lv[k] + 1e-13) - avg.db;                // 這一段現在多大聲（跟平常唱的音量比）
                 ref[k] += (r - ref[k]) * (r > ref[k] ? kr : kr * 0.6);
                 const double ex = r - ref[k] - 3.0;
-                double w = ex > 0 && L > -50 ? -std::min(9.0, ex * 0.75) * a : 0;
+                double w = ex > 0 && L > -50 ? -std::min(8.0, ex * 0.65) * a : 0;
                 gr[k] += (w - gr[k]) * (w < gr[k] ? kd : ku);
                 if (std::fabs(gr[k]) < 0.002) gr[k] = 0;
                 coef(k);
@@ -287,12 +287,12 @@ struct Bloom {
         if (++c >= STEP) {
             c = 0;
             const double dt = STEP / sr, x = e / STEP; e = 0;
-            lv += (x - lv) * (1 - std::exp(-dt / (x > lv ? 0.010 : 0.045)));
+            lv += (x - lv) * (1 - std::exp(-dt / (x > lv ? 0.010 : 0.016)));
             const double L = 10 * std::log10(lv + 1e-12);
             avg.feed(L, dt);
             const double s = std::min(1.0, std::max(0.0, (L - (avg.db - 20)) / 14.0));    // 1＝正在唱、0＝唱完了
             const double w = (6.0 - 14.0 * s) * amt;
-            db += (w - db) * (1 - std::exp(-dt / (w > db ? 0.16 : 0.05)));
+            db += (w - db) * (1 - std::exp(-dt / (w > db ? 0.13 : 0.05)));
             dg = (std::pow(10.0, db / 20) - g) / STEP;
         }
         return g;
