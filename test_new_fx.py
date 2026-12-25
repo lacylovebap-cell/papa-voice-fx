@@ -107,11 +107,23 @@ hm = lambda o, k: level(o, 62 + 12 * np.log2(k), 20)
 inc = [[hm(run(g * v, gq_grain=1.0), k) - hm(run(g * v), k) for k in (5, 6, 7, 8)] for v in (1.0, 0.25)]
 check("溫暖顆粒：多了一點自己的泛音", np.mean(inc[0]) > 3, " ".join("%+.0f" % v for v in inc[0]))
 check("溫暖顆粒：小聲唱也一樣有（比例相同）", abs(np.mean(inc[0]) - np.mean(inc[1])) < 1.0, "%.1f / %.1f dB" % (np.mean(inc[0]), np.mean(inc[1])))
+# 字頭（突然有聲音）：泛音不能爆出一個尖峰（第 93 版會，聽起來「啪」一下）
+gap_ = np.zeros(SR // 4, np.float32)
+on_ = np.concatenate([gap_, voice(60, .5), gap_, voice(65, .5), gap_, voice(57, .5)])
+o0, o1 = run(on_, 128, card=True), run(on_, 128, card=True, gq_grain=1.0)
+d_ = o1 - o0
+f_ = np.sqrt((d_[:len(d_) // 480 * 480].reshape(-1, 480) ** 2).mean(1))
+r_ = np.abs(d_).max() / np.median(f_[f_ > f_.max() * .05])
+check("溫暖顆粒：字頭不會爆出尖峰", r_ < 6 and np.abs(o1).max() < np.abs(o0).max() * 1.5, "最大瞬間是平常的 %.1f 倍，最高峰 %.2f→%.2f" % (r_, np.abs(o0).max(), np.abs(o1).max()))
 # 貼耳：小聲的地方拉近，大聲不動，雜音不拉
 q = np.concatenate([voice(62, 2.0), voice(62, 1.0) * 0.12, voice(62, 1.0), (rng.standard_normal(SR) * 0.0006).astype(np.float32)])
 o0, o1 = run(q), run(q, gq_near=1.0)
 sg = lambda o, a, b: o[int(SR * a):int(SR * b)]
 nr = [dB(sg(o1, a, b), sg(o0, a, b)) for a, b in ((1.2, 1.9), (2.4, 2.9), (3.4, 3.9), (4.5, 4.9))]
+q_ = np.concatenate([voice(62, 2.0), voice(62, .6) * .15, voice(62, .6)])
+oa, ob = run(q_, 128, card=True), run(q_, 128, card=True, gq_near=1.0)
+up_ = [dB(ob[int(SR * t):int(SR * (t + .01))], oa[int(SR * t):int(SR * (t + .01))]) for t in (2.61, 2.62, 2.64)]
+check("貼耳：小聲接大聲時馬上收手，不會把字頭也推大", up_[0] < 4 and up_[1] < 1.8 and up_[2] < 1.5, "10、20、40 毫秒後還多推 %.1f %.1f %.1f dB" % tuple(up_))
 check("貼耳：小聲的地方拉近 3 dB 以上、大聲的地方不變、底噪不變", nr[1] - nr[0] > 3 and abs(nr[2] - nr[0]) < 1 and nr[3] < 1.0, " ".join("%+.1f" % v for v in nr))
 # 絲滑：平常不動；突然尖起來才按住
 quiet_ = voice(62, 6.0)

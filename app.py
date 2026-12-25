@@ -985,7 +985,8 @@ class App:
                                         relief="flat", font=(FONT, 8), cursor="hand2", bd=0, padx=4, pady=0, highlightthickness=0)
         self.btn_style_more.pack(side="right", padx=(0, 3))
         self._mark_new_styles()
-        self.oc_note = self.label(och, "混響+音色+修音+黃金EQ", 7, C_SUB)      # 一鍵包含什麼，直接寫出來
+        self.oc_note = self.label(och, "混響+音色+修音+EQ", 7, C_SUB)      # 一鍵包含什麼，直接寫出來（再長視窗會變寬）
+        Tip(self.oc_note, "一鍵＝混響 A／B／C＋音色（人聲質感）＋修音＋黃金 EQ，按一下整組換好。無效果是自己的一組，一鍵不會動到")
         self.oc_note.pack(side="left", padx=(4, 0))
         self.style_grid = tk.Frame(occ, bg=C_CARD)
         self.style_grid.pack(fill="x", pady=(2, 0))

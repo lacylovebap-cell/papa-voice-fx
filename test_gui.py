@@ -62,7 +62,7 @@ a.nb.select(0); root.update()
 main_txt = all_text(root.nametowidget(a.nb.tabs()[0]))
 check("主畫面沒有「修音風格」，也沒有跟一鍵很像的名字", not [t for t in main_txt if any(k in t for k in ("修音風格", "流行網感", "說唱電感", "R&B", "通用型", "電鰻", "音色 "))],
       str([t for t in main_txt if "修音" in t]))
-check("一鍵旁邊寫清楚包含什麼", "混響+音色+修音+黃金EQ" in main_txt)
+check("一鍵旁邊寫清楚包含什麼", "混響+音色+修音+EQ" in main_txt)
 a.clear_fx()
 check("無效果：修音滑桿在最左邊「關」", float(a.tune_lv.get()) == 0 and a.tune_lbl.cget("text") == "關" and a.tune_now() is None)
 seen = []
