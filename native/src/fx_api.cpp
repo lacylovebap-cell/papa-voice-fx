@@ -51,21 +51,18 @@ PAPA_API int papa_fx_set(void* h, const char* key, double v) {
     else if (k == "thick") p.thick = v;
     else if (k == "widen") p.widen = v;
     else if (k == "gate") p.gate = v; else if (k == "dehum") p.dehum = v > 0.5;
-    else if (k == "key_src") t.key_src = (int)v;
     else if (k == "key_bgm") fx->tuner.key_bgm = (int)v;
-    else if (k == "vmix") p.vmix = v;
-    else if (k == "vpitch") p.vpitch = v;
-    else if (k == "vform") p.vform = v;
-    else if (k == "harm_hi") p.harm_hi = v;
-    else if (k == "harm_lo") p.harm_lo = v;
-    else if (k == "harm_oct") p.harm_oct = v;
-    else if (k == "choir") p.choir = v;
-    else if (k == "choir_oct") p.choir_oct = v;
-    else if (k == "vinyl") p.vinyl = v > 0.5;
-    else if (k == "vinyl_wow") p.vinyl_wow = v;
-    else if (k == "vinyl_noise") p.vinyl_noise = v;
+    else if (k == "mask_bgm") fx->tuner.mask_bgm = (int)v;
     else if (k == "tone") p.tone = (int)v;
     else if (k == "warm") p.warm = v;
+    else if (k == "silk") p.silk = v;
+    else if (k == "bloom") p.bloom = v;
+    else if (k.compare(0, 3, "gq_") == 0) {
+        int g = 0;
+        while (g < NGOLD && k != GOLD[g].key) g++;
+        if (g >= NGOLD) return 0;
+        p.gold[g] = v;
+    }
     else if (k == "window_ms") fx->tuner.set_window(v);
     else if (fx->set_reverb_key(k, v)) return 1;
     else return 0;
@@ -107,10 +104,17 @@ PAPA_API void papa_fx_shift_state(void* h, double* out) {
     out[2] = (double)fx->tuner.splices;
 }
 
-// 測試用：聽一段伴奏（立體聲交錯）判斷調；out[0]=調（大調，-1 不知道）out[1]=像不像
-PAPA_API void papa_test_key(const float* st, int n, double sr, double* out) {
+// 測試用：聽一段伴奏（立體聲交錯）判斷調；out[0]=調（大調，-1 不知道）out[1]=像不像 out[2]=准哪些音。
+// tr 有給的話：每 every 個樣本記一次（調、准哪些音），回傳記了幾次
+PAPA_API int papa_test_key(const float* st, int n, double sr, double* out, double* tr, int trn, int every) {
     KeyFinder* k = new KeyFinder(sr);
-    k->feed(st, n);
-    out[0] = k->key; out[1] = k->conf;
+    int m = 0;
+    if (every <= 0) every = n > 0 ? n : 1;
+    for (int i = 0; i < n; i += every) {
+        k->feed(st + 2 * i, std::min(every, n - i));
+        if (tr && m < trn) { tr[2 * m] = k->key; tr[2 * m + 1] = k->mask; m++; }
+    }
+    out[0] = k->key; out[1] = k->conf; out[2] = k->mask;
     delete k;
+    return m;
 }

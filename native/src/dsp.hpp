@@ -130,7 +130,8 @@ struct GlideEq {
 };
 
 }  // namespace papa
-#include "voices.hpp"
+#include "polish.hpp"
+#include "keyfind.hpp"
 namespace papa {
 
 // ---------------------------------------------------------------- 判斷調
@@ -193,7 +194,6 @@ struct TunerParams {
     double tol = 0.0;       // 自然修音：容許誤差（半音）。已經夠準的就不修，聽起來不會被「拉平」
     double predict = 2.0;   // 以「參考區塊（256）」為單位
     double vibrato = 0.0;   // 自然顫音（dB）
-    int key_src = 0;        // 判斷調要聽誰的：0＝歌聲（電音、自然修音照舊）　1＝伴奏（和聲用，比較準）　2～13＝自己指定 C～B
 };
 
 struct Tuner {
@@ -218,10 +218,10 @@ struct Tuner {
     double unv_t = 1.0;           // 連續沒偵測到音高的時間（秒）
     bool has_held = false; double held = 0;
     KeyTracker keyt;
-    int key_bgm = -1;             // 引擎聽伴奏判斷出來的調（-1＝不知道）
-    int the_key() const { return p.key_src >= 2 ? p.key_src - 2 : (p.key_src == 1 && key_bgm >= 0 ? key_bgm : keyt.key); }
+    int key_bgm = -1, mask_bgm = 0;   // 引擎聽伴奏判斷出來的調（-1＝還不知道）、哪些音准（0＝就用那個大調的七個音）
+    int the_key() const { return key_bgm >= 0 ? key_bgm : keyt.key; }     // 有伴奏就聽伴奏的（準很多），沒有才聽歌聲
     double key_timer = 0;
-    double dsm = 0;
+    double dsm = 0, rfast = 0, moving = 0;      // 抹平後的音高、很快的平均、是不是正在滑音（0～1）
     double vc = 0, vt = 0;        // 顫音中心（約 0.25 秒）、自然顫音額外加的量
     double hold_t = 0; bool has_prev_target = false; double prev_target = 0;
     // 變調延遲線
@@ -263,9 +263,19 @@ struct Tuner {
         for (int i = 0; i < n; i++) allowed[(iv[i] + p.key) % 12] = true;
     }
 
-    double sticky_note(double t, double x) {
-        if (has_held && std::fabs(x - held) < p.sticky && t != held) return held;
-        held = t; has_held = true;
+    double held_amt() const { return std::min(1.0, std::max(0.0, (hold_t - 0.15) / 0.30)); }      // 這個音撐了多久：0＝剛開始、1＝0.45 秒以上
+
+    // 黏住上一個音（不會在兩個音中間跳來跳去）。但不能一直黏著：滑上去經過隔壁音時黏住，之後唱的明明是上面那個音，
+    // 卻一直被往下拉（只差半音的兩個音最明顯）→ 已經比較靠近別的音超過 STICK_T 秒就放手
+    static constexpr double STICK_T = 0.13;
+    double alt_t = 0;
+    double sticky_note(double t, double x, double dt) {
+        if (has_held && t != held) {
+            alt_t += dt;
+            const double lim = p.sticky - std::max(0.0, p.sticky - 0.5) * std::min(1.0, alt_t / STICK_T);
+            if (std::fabs(x - held) < lim) return held;
+        }
+        held = t; has_held = true; alt_t = 0;
         return t;
     }
 
@@ -278,6 +288,7 @@ struct Tuner {
             if (k < 0) return (double)std::lround(d);
             bool al[12] = {false};
             for (int i = 0; i < 7; i++) al[(SCALE_MAJOR[i] + k) % 12] = true;
+            if (key_bgm >= 0) for (int i = 0; i < 12; i++) if (mask_bgm >> i & 1) al[i] = true;
             int c0 = (int)std::lround(d), best = c0; double bd = 1e9;
             for (int c = c0 - 6; c <= c0 + 6; c++)
                 if (al[pmod(c, 12)] && std::fabs(c - d) < bd) { bd = std::fabs(c - d); best = c; }
@@ -393,17 +404,25 @@ struct Tuner {
             raw_prev = raw;
             unv_t = 0;
             det = pred;
-            keyt.add(raw, dt);
+            keyt.add(raw + p.card_shift, dt);       // 要聽「變聲後」的音高：唱的人是用耳機裡變聲後的聲音去對伴奏的（以前聽原聲，差 1.5 半音，調常常猜錯）
             key_timer += dt;
             if (key_timer >= 40 * REF_BLOCK / sr) { key_timer = 0; keyt.update(); }
-            double a = 1 - std::exp(-dt / 0.08);
+            // 自然修音：先把顫音抹平再看「這個音」差多少。剛換到新的音看得快，音撐住之後慢慢看得久（顫音就整個留著）
+            double a = 1 - std::exp(-dt / (p.mode == M_NATURAL ? 0.012 + 0.10 * p.speed + 0.12 * p.humanize * held_amt() : 0.08));
+            // 正在滑向下一個音（每秒變化 8～15 半音以上；顫音最快大約 10）：先不要動，等到了新的音再看差多少，
+            // 不然會照著「上一個音」去修，把人往反方向推
+            if (std::fabs(raw - rfast) > 1.5) rfast = raw;
+            const double slope = std::fabs(raw - rfast) / 0.012;
+            rfast += (raw - rfast) * (1 - std::exp(-dt / 0.012));
+            moving = p.mode == M_NATURAL ? std::min(1.0, std::max(0.0, (slope - 8.0) / 7.0)) : 0.0;
+            a = std::max(a, moving);
             dsm = (std::fabs(raw - dsm) > 1.0) ? raw : dsm + (raw - dsm) * a;
             double a2 = 1 - std::exp(-dt / 0.25);
             vc = (std::fabs(raw - vc) > 1.5) ? raw : vc + (raw - vc) * a2;
             double cs = p.card_shift;
             if (p.mode == M_ROBOT) target = quantize(det) + cs;
-            else if (p.mode == M_NATURAL) target = sticky_note(quantize(dsm + cs), dsm + cs);
-            else target = active ? sticky_note(quantize(det + cs), det + cs) : det + cs;
+            else if (p.mode == M_NATURAL) target = sticky_note(quantize(dsm + cs), dsm + cs, dt);
+            else target = active ? sticky_note(quantize(det + cs), det + cs, dt) : det + cs;
             voiced = true;
         } else {
             unv_t += dt;
@@ -418,8 +437,8 @@ struct Tuner {
             if (p.mode == M_NATURAL) {
                 double err = target - (dsm + cs);
                 double ae = std::fabs(err);
-                // 容許誤差：差不到 tol 的不修；超過的只修「超過的部分」（柔和過渡，不會突然跳）
-                double e2 = ae <= p.tol ? 0.0 : (err > 0 ? 1 : -1) * (ae - p.tol);
+                // 容許誤差：差比 tol 小很多的幾乎不修、剛好 tol 修一半、差得多的整個修（柔和過渡，不會突然跳）
+                double e2 = p.tol > 1e-4 ? err * ae * ae / (ae * ae + p.tol * p.tol) : err;
                 want = cs + e2 * p.strength + p.shift;
             }
             else want = cs + (target - (det + cs)) * p.strength + p.shift;
@@ -427,8 +446,9 @@ struct Tuner {
             if (p.flex > 0) {
                 double ref = (p.mode == M_NATURAL) ? dsm : det;
                 double dev = std::fabs(target - (ref + cs));
-                double thr = 0.5 - 0.4 * p.flex;
-                wgt = std::min(1.0, std::max(0.0, (thr + 0.12 - dev) / 0.12));
+                // Flex：離目標多遠以內才修（以前 Flex 30 時差 0.4 半音就完全不修，等於沒作用）。滑音經過中間時還是放過
+                double thr = 1.05 - 0.95 * p.flex;
+                wgt = std::min(1.0, std::max(0.0, (thr + 0.15 - dev) / 0.30));
                 want = cs + p.shift + (want - cs - p.shift) * wgt;
             }
             // 自然顫音（dB）：放大／縮小本身的顫音；直接作用，不經過修正速度的平滑
@@ -437,8 +457,11 @@ struct Tuner {
                 double v0 = (std::pow(10.0, p.vibrato / 20) - 1) * std::min(1.5, std::max(-1.5, det - vc));
                 vt = (p.mode == M_NATURAL) ? v0 : v0 * (1 - p.strength * wgt);
             }
-            double tau = p.speed * 0.4 + p.humanize * 0.3 * std::min(1.0, hold_t / 0.35);
+            // Humanize：音撐住之後才放慢。自然修音：先在 0.15 秒內把音帶到位，之後才放慢（以前一開始就慢，還沒修到音就換了）
+            double tau = p.mode == M_NATURAL ? p.speed * 0.2 + p.humanize * 0.3 * held_amt()
+                                             : p.speed * 0.4 + p.humanize * 0.3 * std::min(1.0, hold_t / 0.35);
             alpha = tau > 0.0005 ? 1 - std::exp(-n / (sr * tau)) : 1.0;
+            alpha *= 1 - moving;
         } else {
             want = p.shift + p.card_shift;
             alpha = 1 - std::pow(1 - 0.15, blocks);
@@ -518,8 +541,8 @@ struct Compressor {
 // ---------------------------------------------------------------- 混響
 // 類型：(延遲倍率, 殘響長度, 明亮度, 預延遲 ms, 立體寬度, 低頻清除 Hz)，順序與 dsp.py REVERB_TYPES 相同
 struct ReverbType { double scale, size, bright, pre, width, lowcut; };
-static const int REVERB_NTYPES = 8;
-static const int RT_ECHO = 7, RT_SHIMMER = 8;
+static const int REVERB_NTYPES = 7;
+static const int RT_ECHO = 7;
 static const ReverbType REVERB_TYPES[REVERB_NTYPES] = {
     {1.00, 0.62, 1.00, 0.0, 1.0, 0.0},     // 經典
     {0.55, 0.45, 0.60, 4.0, 0.7, 150.0},   // 房間
@@ -528,7 +551,6 @@ static const ReverbType REVERB_TYPES[REVERB_NTYPES] = {
     {1.55, 0.90, 0.45, 45.0, 1.0, 100.0},  // 教堂
     {0.85, 0.72, 0.30, 25.0, 1.0, 0.0},    // CD 絲滑板式（Valhalla Smooth Plate／1970s 風格）
     {1.00, 0.40, 0.50, 40.0, 0.5, 200.0},  // 回音：長度＝重複幾次、預延遲×5＝隔多久（40＝200 ms）、寬度＝左右跳
-    {1.45, 0.88, 0.65, 20.0, 1.0, 250.0},  // 空靈：尾巴多一層高八度，亮亮飄飄的
 };
 static const int REVERB_LAYERS = 3;
 
@@ -591,12 +613,12 @@ struct ReverbLayer {
     int pw = 0, pre = 0;
     Biquad hp; bool hp_on = false; double hp_f = -1;
     Biquad lpL, lpR; bool lp_on = false; double lp_f = -1;   // 高頻柔化
-    Echo echo; OctUp oct;                                    // 「回音」「空靈」用
+    Echo echo;                                               // 「回音」用
     int pre0 = 0; Glide pf, wg;                              // 預延遲、寬度換掉時慢慢換
     bool ran = false, dirt = false;                          // 處理過聲音了沒、裡面有沒有殘留
     void wipe() {                                            // 清乾淨（不然下次打開會聽到很久以前的尾巴）
         if (!dirt) return;
-        L.clear(); R.clear(); std::fill(pbuf.begin(), pbuf.end(), 0.0); echo.clear(); oct.clear();
+        L.clear(); R.clear(); std::fill(pbuf.begin(), pbuf.end(), 0.0); echo.clear();
         hp.reset(); lpL.reset(); lpR.reset(); dirt = false;
     }
     void init(double s) {
@@ -612,7 +634,7 @@ struct ReverbLayer {
         if (type > 0) {
             L.set_scale(REVERB_TYPES[type - 1].scale); R.set_scale(REVERB_TYPES[type - 1].scale);
             std::fill(pbuf.begin(), pbuf.end(), 0.0);
-            echo.clear(); oct.clear();
+            echo.clear();
         }
     }
     void update() {
@@ -652,7 +674,6 @@ struct ReverbLayer {
             m = em * k; sd = es * k * wd;
             return;
         }
-        if (type == RT_SHIMMER) x = 0.55 * x + 0.95 * oct.tick(x);
         int P = (int)pbuf.size();
         pbuf[pw] = x;
         double xin = pbuf[(pw - pre + P) % P];
@@ -943,11 +964,9 @@ struct FxParams {
     double loud = 0, clarity = 0, thick = 0, widen = 0;   // 人聲質感（預設關閉）
     double gate = 0;                                      // 降噪（預設關閉）
     bool dehum = false;                                   // 去電流聲
-    double vmix = 0, vpitch = 0, vform = 0;               // 換聲線：男聲（低八度＋粗）、娃娃音（細）
-    double harm_hi = 0, harm_lo = 0, harm_oct = 0;        // 和聲：高三度、低六度、低八度
-    double choir = 0, choir_oct = 0;                      // 合唱：幾個分身一起唱、加高低八度
-    bool vinyl = false; double vinyl_wow = 0.5, vinyl_noise = 0.4;   // 老唱片
     int tone = 0; double warm = 0;                        // 音色、溫暖（一鍵用）
+    double gold[NGOLD] = {0};                             // 黃金 EQ（0～1，順序同 GoldId）
+    double silk = 0, bloom = 0;                           // 絲滑、餘韻
 };
 
 struct VoiceFx {
@@ -973,20 +992,21 @@ struct VoiceFx {
     Leveler leveler;
     NoiseGate gate;
     DeHum dehum;
-    GrainVoices voices;
-    Vinyl vinyl;
     Tone tone;
+    FormulaComp tcomp;                    // 流行、說唱：照圖上數字的壓縮
     Warm warm;
-    Biquad vs_eq[2];                      // 分身左右寬度那條的變聲音色
-    std::vector<double> vm, vs;
+    Biquad gq_hp; Glide gq_lc; double gq_f = 0;                            // 黃金 EQ：低切
+    GlideEq gq[NGOLD];                                                     // 黃金 EQ：其他每一段
+    SibDet sib; Grain grain; Near near_; Silk silk; Bloom bloom;
     std::vector<float> side;
     std::vector<float> rv_wet, rv_side;   // 混響的部分（耳機混響用）        // 混響的左右差（只給耳機做立體寬度）
     double ring_ph = 0;
     std::vector<double> t1, t2;
 
     VoiceFx(double s = 48000, double window_ms = 21.0)
-        : sr(s), tuner(s, window_ms), electro(s), deesser(s), metal(s), doubler(s), leveler(s), gate(s), dehum(s), voices(s), vinyl(s), tone(s), warm(s) {
-        vs_eq[0] = Biquad(BQ_LOWSHELF, 350, s, -6.0); vs_eq[1] = Biquad(BQ_PEAKING, 3200, s, -5.0, 1.4);
+        : sr(s), tuner(s, window_ms), electro(s), deesser(s), metal(s), doubler(s), leveler(s), gate(s), dehum(s), tone(s), tcomp(s), warm(s),
+          gq_hp(BQ_HP, 40, s, 0, 0.707), sib(s), grain(s), near_(s), silk(s), bloom(s) {
+        for (int k = 1; k < NGOLD; k++) gq[k] = Biquad(GOLD[k].kind, GOLD[k].f, s, 0.0, GOLD[k].q);
         clar[0] = Biquad(BQ_PEAKING, 250, s, 0.0, 1.0); clar[1] = Biquad(BQ_PEAKING, 5000, s, 0.0, 1.0); clar[2] = Biquad(BQ_HIGHSHELF, 9000, s, 0.0);
         for (auto& L : layers) L.init(s);
         side.assign(8192, 0.f);
@@ -1019,51 +1039,32 @@ struct VoiceFx {
         ph_g.set(p.phone ? 1.0 : 0.0, gl, now); pd_g.set(p.phone_dist * 40, gl, now || (ph_g.v <= 0 && !ph_g.moving() && !p.phone)); mch_g.set(p.machine ? 1.0 : 0.0, gl, now);
         rb_g.set(p.robot_fx, gl, now); el_g.set(p.electro_fx, gl, now); metal.am.set(p.metal, gl, now);
         th_g.set(p.thick, gl, now); wd_g.set(p.widen, gl, now);
-        comp.amount = p.comp;
         tone.want = std::max(0, std::min(NTONES - 1, p.tone));
+        comp.amount = TONE_COMP[tone.want].thr < 0 ? 0.0 : p.comp;          // 流行、說唱自己有一套壓縮，不要壓兩次
+        const double lc = std::min(1.0, std::max(0.0, p.gold[GQ_LOW]));
+        if (lc > 0.004) { gq_f = 40 + (GOLD[GQ_LOW].f - 40) * lc; if (gq_f != gq_hp.f0) gq_hp.retune(gq_f, 0, 0.707); }
+        gq_lc.set(lc > 0.004 ? 1.0 : 0.0, gl, now);
+        for (int k = 1; k < NGOLD; k++) gq[k].gain(GOLD[k].g * std::min(1.0, std::max(0.0, p.gold[k])), now);
     }
 
-    // 和聲要唱哪個音：照目前判斷的調，在主唱上面三度（回傳離主唱幾個半音；還不知道調就先不疊）
-    double third_above(bool& ok) const {
-        const int k = tuner.the_key();
-        ok = k >= 0 && tuner.voiced;
-        if (!ok) return 4;
-        const int lead = (int)std::lround(tuner.p.mode != M_OFF ? tuner.target : tuner.det + tuner.p.card_shift);
-        bool in[12] = {false};
-        for (int i = 0; i < 7; i++) in[(SCALE_MAJOR[i] + k) % 12] = true;
-        int c = 0;
-        for (int d = 1; d <= 6; d++) if (in[Tuner::pmod(lead + d, 12)] && ++c == (in[Tuner::pmod(lead, 12)] ? 2 : 3)) return d;
-        return 4;
-    }
-
-    // 分身：換聲線（直接換掉主唱）、和聲、合唱（疊上去）。回傳左右寬度有沒有東西
-    bool run_voices(double* y, int n) {
-        const bool on = p.vmix > 0.001 || p.harm_hi > 0.001 || p.harm_lo > 0.001 || p.harm_oct > 0.001 || p.choir > 0.001;
-        if ((int)vm.size() < n) { vm.resize(n); vs.resize(n); }
-        const double f = tuner.f > 0 ? tuner.f * std::pow(2.0, (tuner.cur + tuner.vt) * tuner.wet / 12.0) : 0.0;
-        typedef GrainVoices G;
-        if (on) {
-            G::Set* s = voices.st;
-            s[G::SELF].semi = p.vpitch; s[G::SELF].form = p.vform; s[G::SELF].level = p.vmix; s[G::SELF].glide = 0.02;
-            bool ok; const double up = third_above(ok);
-            const double HL[3] = {ok ? p.harm_hi * 0.95 : 0.0, ok ? p.harm_lo * 0.95 : 0.0, p.harm_oct * 0.9};
-            const double HS[3] = {up, up - 12, -12}, HF[3] = {0.5, -0.8, -1.6}, HD[3] = {9, 14, 6}, HP[3] = {0.55, -0.55, 0.0};
-            for (int i = 0; i < 3; i++) {
-                G::Set& h = s[G::HARM + i];
-                if (ok || i == 2) h.semi = HS[i];
-                h.form = HF[i]; h.delay = HD[i]; h.pan = HP[i]; h.level = HL[i]; h.glide = 0.025; h.unv = 0.25;
-            }
-            static const double CS[6] = {-0.13, 0.11, -0.07, 0.16, -12.0, 12.0}, CF[6] = {-1.3, 1.1, -0.5, 1.8, -2.2, 0.8};
-            static const double CD[6] = {17, 26, 35, 45, 22, 30}, CP[6] = {-0.9, 0.9, 0.55, -0.55, 0.0, 0.3}, CL[6] = {0.62, 0.62, 0.52, 0.46, 0.50, 0.20};
-            for (int i = 0; i < 6; i++) {
-                G::Set& c = s[G::CHOIR + i];
-                c.semi = CS[i]; c.form = CF[i]; c.delay = CD[i]; c.pan = CP[i]; c.glide = 0.05; c.unv = 0.45;
-                c.level = p.choir * CL[i] * (i >= 4 ? p.choir_oct : 1.0);
-            }
-        } else for (auto& x : voices.st) x.level = 0;
-        const bool used = voices.process(y, n, f, vm.data(), vs.data(), on);
-        if (used) for (int i = 0; i < n; i++) y[i] += vm[i];
-        return used;
+    static inline bool eq_on(const GlideEq& e) { return !e.b.bypass || e.left > 0 || e.nxt; }
+    // 黃金 EQ：先減（低切、悶、鼻音、轟頭、盒子音）再加（顆粒、貼耳、甜點、透亮、空氣），最後去髒感、絲滑
+    void run_gold(double* y, int n) {
+        if (gq_lc.v > 0 || gq_lc.moving()) for (int i = 0; i < n; i++) { const double a = gq_lc.tick(); y[i] += (gq_hp.tick(y[i]) - y[i]) * a; }
+        else gq_hp.reset();
+        for (int k : {(int)GQ_MUD, (int)GQ_NOSE, (int)GQ_BOOM, (int)GQ_BOX, (int)GQ_GRAIN}) gq[k].run(y, n);
+        grain.process(y, n, p.gold[GQ_GRAIN]);
+        gq[GQ_NEAR].run(y, n);
+        near_.process(y, n, p.gold[GQ_NEAR]);
+        gq[GQ_SWEET].run(y, n);
+        if (eq_on(gq[GQ_CLEAR]) || eq_on(gq[GQ_AIR])) {                     // 透亮、空氣感：遇到 ㄘ、ㄙ 自動收回來，不會刺
+            double* z = t2.data();
+            for (int i = 0; i < n; i++) z[i] = y[i];
+            gq[GQ_CLEAR].run(z, n); gq[GQ_AIR].run(z, n);
+            for (int i = 0; i < n; i++) { const double s = sib.tick(y[i]); y[i] = z[i] + (y[i] - z[i]) * s * 0.9; }
+        }
+        gq[GQ_DIRT].run(y, n);
+        silk.process(y, n, p.silk);
     }
 
     // 混響參數：rv1_type、rv2_mix …（與 dsp.py 相同）；舊的 verb＝第 1 層「經典」
@@ -1104,7 +1105,6 @@ struct VoiceFx {
         dehum.process(y, n0, p.dehum); // 去電流聲：先把 60 Hz 嗡聲濾掉
         gate.process(y, n0, p.gate);   // 降噪：先把靜音時的細小雜音壓掉
         tuner.process(y, n);
-        const bool vside = run_voices(y, n);   // 換聲線、和聲、合唱（沒開就完全不動）
 
         // 電話音
         if (ph_g.v > 0 || ph_g.moving()) {
@@ -1126,10 +1126,7 @@ struct VoiceFx {
                 y[i] = y[i] * (1 - r) + v * 1.8 * r;
             }
         } else for (auto& b : mch) b.reset();
-        vinyl.process(y, n, p.vinyl, p.vinyl_wow, p.vinyl_noise);
         // 聲卡變音音色
-        if (vside && p.card) { vs_eq[0].run(vs.data(), n); vs_eq[1].run(vs.data(), n); }
-        else { vs_eq[0].reset(); vs_eq[1].reset(); }
         if (p.card) { card_eq[0].run(y, n); card_eq[1].run(y, n); }
         else { card_eq[0].reset(); card_eq[1].reset(); }
         bool has_t = tuner.voiced && tuner.p.mode != M_OFF;
@@ -1149,7 +1146,9 @@ struct VoiceFx {
         for (auto& b : color_eq) b.run(y, n);
         for (auto& b : eq) b.run(y, n);
         tone.process(y, n);
+        tcomp.process(y, n, TONE_COMP[tone.want], TONE_COMP[tone.want].thr < 0);
         warm.process(y, n, p.warm);
+        run_gold(y, n);
         for (auto& b : clar) b.run(y, n);
         deesser.process(y, n, p.deess);
         comp.process(y, n);
@@ -1165,10 +1164,6 @@ struct VoiceFx {
                 if (th > 0.001 || wd > 0.001) { y[i] += m; side[i] = (float)sd; }
             }
         }
-        if (vside) {                       // 和聲、合唱的左右寬度（只有耳機聽得到），大小跟著主唱的壓縮／響度走
-            const double g = std::pow(10.0, (comp.gain_db + leveler.gdb) / 20) * (1.0 + 0.4 * comp.amount) * 0.8;
-            for (int i = 0; i < n; i++) side[i] += (float)(vs[i] * g);
-        }
         // 混響：每一層各自加上去（中間＝直播聽得到；兩側＝耳機的立體寬度）
         // rv_wet／rv_side 另外記下混響的部分，讓耳機可以單獨把混響調小（直播不變）
         bool any = false;
@@ -1176,6 +1171,8 @@ struct VoiceFx {
         if ((int)rv_wet.size() < n) { rv_wet.resize(n); rv_side.resize(n); }
         std::fill(rv_wet.begin(), rv_wet.begin() + n, 0.f);
         std::fill(rv_side.begin(), rv_side.begin() + n, 0.f);
+        const bool blm = !bloom.idle(p.bloom);
+        if (!blm) bloom.rest();
         if (any) {
             for (int i = 0; i < n; i++) {
                 double dry = y[i], m = 0, sd = side[i], rs = 0;
@@ -1185,6 +1182,7 @@ struct VoiceFx {
                     L.tick(dry, mm, ss);
                     m += mm; rs += ss;
                 }
+                if (blm) { const double g = bloom.tick(dry, p.bloom); m *= g; rs *= g; }
                 y[i] = dry + m;
                 side[i] = (float)(sd + rs);
                 rv_wet[i] = (float)m; rv_side[i] = (float)rs;
