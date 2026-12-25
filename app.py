@@ -127,7 +127,7 @@ PARAM_SPEC = {
     "humanize": ("Humanize", 0, 100, "{:.0f}", 1),
     "vibrato": ("自然顫音", -12, 12, "{:+.1f} dB", 0.5),
     "strength": ("修正強度", 0, 100, "{:.0f}%", 1),
-    "tol": ("容許誤差（夠準就不修）", 0, 50, "{:.0f} 音分", 1),
+    "tol": ("容許誤差", 0, 50, "{:.0f} 音分", 1),
     "electro_fx": ("雙重唱亮度", 0, 100, "{:.0f}%", 1),
     "metal": ("金屬共鳴", 0, 100, "{:.0f}%", 1),
     "robot_fx": ("機械感", 0, 100, "{:.0f}%", 1),
@@ -618,6 +618,7 @@ class App:
         self.preset_names = PRESET_NAMES
         self.tone_names = TONE_NAMES
         self.gold_add, self.gold_cut = GOLD_ADD, GOLD_CUT
+        self.tune_names = list(TUNE_STYLES)
         self.param_spec = PARAM_SPEC
 
     # ------------------------------------------------------------ 介面

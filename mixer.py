@@ -201,10 +201,10 @@ class MixerPage(tk.Frame):
                 self._title("效果細調　" + a.preset_names[p], "只影響「%s」，會自動記住，切到別的效果再切回來還在。" % a.preset_names[p])
                 if p in ("electro", "sing"):
                     row = tk.Frame(ed, bg=EDIT_BG); row.pack(anchor="w", pady=(8, 0))
-                    label(row, "套用參考預設：", 9).pack(side="left")
-                    cb = ttk.Combobox(row, values=a.ref_presets(p), state="readonly", width=22)
+                    label(row, "修音風格：", 9).pack(side="left")
+                    cb = ttk.Combobox(row, textvariable=a.tune_var, values=a.tune_names, state="readonly", width=14)      # 跟主畫面是同一個選單
                     cb.pack(side="left")
-                    cb.bind("<<ComboboxSelected>>", lambda e: (a.apply_ref_preset(p, cb.get()), self.open_editor("fx")))
+                    cb.bind("<<ComboboxSelected>>", lambda e: (a.pick_tune(a.tune_var.get()), self.open_editor("fx")))
                     self.ref_combo = cb
                 items = []
                 for key in a.edit_keys(p):
