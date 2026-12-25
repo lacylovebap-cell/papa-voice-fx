@@ -205,9 +205,16 @@ for rr, ww in ((480, 480), (480, 128), (128, 480), (128, 128), (441, 480)):
     ok = all(ff <= fs + 0.3 and h == 0 and sft <= 3 for ff, fs, h, sft in worst)
     check("耳機延遲「最快」不會比「最穩」慢、也不會斷（讀 %d／寫 %d）" % (rr, ww), ok,
           "；".join("最快 %.1f／最穩 %.1f ms、斷 %d、補 %d" % w_ for w_ in worst))
-time.sleep(5.0); e._cache = None
-check("伴奏自動延後跟著耳機實際延遲（差 3 ms 內）", abs(e.bgm_comp_ms - e.mon_latency_ms) < 3.0,
-      "伴奏延後 %.1f ms、耳機延遲 %.1f ms" % (e.bgm_comp_ms, e.mon_latency_ms))
+# 伴奏延後是故意「慢慢跟」的（3 秒平均、差 1.5 ms 以內不動），測試機的假音效卡延遲卻會一直跳
+# → 拿最近 3 秒的平均來比，最多等 25 秒；真的沒在跟的話等再久也不會過
+time.sleep(3.0)
+_h, _ok, _end = [], False, time.time() + 25.0
+while not _ok and time.time() < _end:
+    time.sleep(0.25); e._cache = None
+    _h = (_h + [e.mon_latency_ms])[-12:]
+    _ok = len(_h) == 12 and abs(e.bgm_comp_ms - sum(_h) / 12) < 3.0
+check("伴奏自動延後跟著耳機實際延遲（3 秒平均差 3 ms 內）", _ok,
+      "伴奏延後 %.1f ms、耳機延遲平均 %.1f ms（這 3 秒在 %.1f～%.1f 之間跳）" % (e.bgm_comp_ms, sum(_h) / len(_h), min(_h), max(_h)))
 ne.LIB.papa_set(b"g_monlat", 0.5)
 ne.LIB.papa_set(b"force_sep", 0.0)
 # 錄音滿了不會停：無縫接下一段（測試把上限改成 2 秒）
