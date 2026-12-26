@@ -270,6 +270,7 @@ struct Engine {
     std::atomic<double> lv_inp{0}, lv_mon{0}, lv_out{0}, lv_bgm{0}, lv_bgm_cap{0};
     std::atomic<double> info[6];
     std::atomic<double> in_clip{0};
+    std::atomic<double> hl_in{0}, hl_out{0}, hl_mon{0}, hl_floor{-60};    // 這一分鐘：麥克風最大、防破音最多壓多少（直播／耳機）；麥克風底噪（查問題用）
     std::atomic<long> xruns{0}, errors{0};
     double latency_ms = 0;
     KeyFinder keyf;            // 聽伴奏判斷調（只在伴奏那條線用）
@@ -415,6 +416,9 @@ struct Engine {
         }
         lv_inp.store(pk_in);
         if (pk_in > 0.97f) in_clip.store(1.0); else in_clip.store(in_clip.load() * 0.995);
+        if (pk_in > hl_in.load()) hl_in.store(pk_in);
+        { double q = 0; for (int i = 0; i < frames; i++) q += (double)tmp_in[i] * tmp_in[i];
+          const double db = 10 * std::log10(q / std::max(1, frames) + 1e-12), f0 = hl_floor.load() + 1.0 * frames / SR; hl_floor.store(std::min(std::max(db, -120.0), f0)); }
 
         const int bk = bgm_key.load(); fx->tuner.key_bgm = bk < 0 ? -1 : bk & 255; fx->tuner.mask_bgm = bk < 0 ? 0 : bk >> 8;
         fx->process(tmp_y.data(), frames);
@@ -507,6 +511,7 @@ struct Engine {
         double* om = d_om.data();
         for (int i = 0; i < frames; i++) om[i] = (tmp_y[i] * g_out + bg_mix[i]) * g_master;
         lim_out.process(om, frames);
+        if (lim_out.reduced > hl_out.load()) hl_out.store(lim_out.reduced);
         float pk_out = 0;
         for (int i = 0; i < frames; i++) { tmp_out[i] = (float)om[i]; pk_out = std::max(pk_out, std::fabs(tmp_out[i])); }
         lv_out.store(cable_on ? pk_out : 0.0);
@@ -588,6 +593,7 @@ struct Engine {
             mon[i] = v + w; mr[i] = v - w;
         }
         lim_mon.process(mon, mr, frames);
+        if (lim_mon.reduced > hl_mon.load()) hl_mon.store(lim_mon.reduced);
         for (int i = 0; i < frames; i++) {
             const float l = (float)mon[i], rr = (float)mr[i];
             pk_mon = std::max(pk_mon, std::max(std::fabs(l), std::fabs(rr)));
@@ -974,6 +980,16 @@ PAPA_API int papa_excl_allow_id(const char* utf8_id) {
     return -1;
 #endif
 }
+// 查問題用：三條緩衝各「補了幾次、真的斷幾次、多存幾毫秒、最多差幾毫秒」（耳機、直播、伴奏），
+// 再來是上次問到現在：麥克風最大、防破音最多壓幾 dB（直播、耳機）、麥克風底噪 dB
+PAPA_API void papa_health(double* o) {
+    Engine& e = E();
+    int i = 0;
+    for (Ring* r : {&e.mon_ring, &e.cable_ring, &e.bgm_ring}) {
+        o[i++] = (double)r->soft; o[i++] = (double)r->underruns; o[i++] = (double)r->extra * 1000.0 / SR; o[i++] = r->worst;
+    }
+    o[12] = e.hl_in.exchange(0); o[13] = e.hl_out.exchange(0); o[14] = e.hl_mon.exchange(0); o[15] = e.hl_floor.load();
+}
 PAPA_API int papa_running() { return E().running ? 1 : 0; }
 PAPA_API void papa_set(const char* key, double v) { E().set(key, v); }
 
@@ -1120,6 +1136,53 @@ PAPA_API void papa_rec_done_release(int keep_spare) {
 // 測試用：把錄音上限改小（秒）
 PAPA_API void papa_test_rec_max(double secs) { Engine& e = E(); e.rec_max = (size_t)(secs * SR); }
 
+// 測試用：模擬連續直播 mins 分鐘（兩張聲卡各走各的時鐘，平均每 25 秒小卡 1～4 毫秒、每 4 分鐘大卡 6～18 毫秒），
+// 輸入是一直唱的長音。o[0] 真的斷幾次、[1] 補幾次、[2] 輸出最長的無聲（毫秒）、[3] 波形最尖的突變是原本的幾倍、[4] 平均緩衝（毫秒）、[5] 後半段補幾次
+PAPA_API void papa_test_ring_long(double mins, double mon_lat, int seed0, double* o) {
+    Ring ring(1 << 16, 2);
+    ring.margin = mon_margin(mon_lat); ring.safety = mon_lat; ring.extra_max = mon_lat < 0.5 ? 480 : 1536;
+    unsigned long long seed = 88172645463325252ULL + (unsigned long long)seed0 * 7919ULL;
+    auto rnd = [&]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return (double)(seed % 1000003) / 1000003.0; };
+    const int B = 480;
+    const double per = (double)B / SR, perr = per * (1 + 60e-6), secs = mins * 60;
+    std::vector<float> in(2 * B), out(2 * B);
+    double tw = per, tr = perr + 0.0047, sw = 0, sr_ = 0, ph = 0, acc = 0, jumps = 0, inj = 1e-9, y1 = 0, y2 = 0, x1 = 0, x2 = 0;
+    long kw = 1, kr = 1, cnt = 0, quiet = 0, longest = 0, half = -1;
+    auto next = [&](long& k, double p, double off, double& stall, double last) {
+        k++;
+        double t = (double)k * p + off + rnd() * 0.0003;
+        if (rnd() < p / 25) t += 0.001 + 0.003 * rnd();
+        if (rnd() < p / 240) stall = (double)k * p + off + 0.006 + 0.012 * rnd();
+        return std::max(std::max(t, stall), last + 0.00005);
+    };
+    while (std::min(tw, tr) < secs) {
+        if (tw <= tr) {
+            for (int i = 0; i < B; i++) {
+                ph += 2 * PI * (220.0 + 6.0 * std::sin(2 * PI * 5.0 * tw)) / SR;
+                const double v = 0.25 * std::sin(ph) + 0.12 * std::sin(2 * ph + 0.4) + 0.08 * std::sin(3 * ph + 1.1) + 0.03 * std::sin(7 * ph);
+                if (tw > 1) inj = std::max(inj, std::fabs(v - 2 * x1 + x2));
+                x2 = x1; x1 = v; in[(size_t)(2 * i)] = in[(size_t)(2 * i + 1)] = (float)v;
+            }
+            ring.write(in.data(), (size_t)B);
+            tw = next(kw, per, 0.0003, sw, tw);
+        } else {
+            ring.read(out.data(), (size_t)B, (size_t)B);
+            for (int i = 0; i < B; i++) {
+                const double v = out[(size_t)(2 * i)];
+                if (tr > 10) {
+                    jumps = std::max(jumps, std::fabs(v - 2 * y1 + y2));
+                    quiet = std::fabs(v) < 1e-4 ? quiet + 1 : 0; longest = std::max(longest, quiet);
+                }
+                y2 = y1; y1 = v;
+            }
+            if (half < 0 && tr > secs / 2) half = ring.soft;
+            acc += (double)ring.avg; cnt++;
+            tr = next(kr, perr, 0.0050, sr_, tr);
+        }
+    }
+    o[0] = (double)ring.underruns; o[1] = (double)ring.soft; o[2] = (double)longest * 1000.0 / SR; o[3] = jumps / inj;
+    o[4] = acc / (double)std::max(1L, cnt) * 1000.0 / SR; o[5] = (double)(ring.soft - std::max(0L, half));
+}
 // 測試用：只跑防破音（r 可以是空的＝單聲道），每次 block 個
 PAPA_API void papa_test_limiter(float* l, float* r, int n, int block) {
     Limiter lim(SR);

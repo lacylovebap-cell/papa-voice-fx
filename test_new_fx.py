@@ -409,5 +409,39 @@ o = run(big, block=128, card=True, mode="electro", tone=4, warm=0.5, loud=0.8, t
 load = (time.perf_counter() - t0) / 4.0
 check("全部一起開：電腦忙碌度 < 25%", load < 0.25, "%.0f%%" % (load * 100))
 check("全部一起開：聲音有效、不破音", np.all(np.isfinite(o)) and np.max(np.abs(o)) <= 1.0)
+# ---- 沙沙聲：去齒音不能一塊一塊跳；很小聲的高音雜聲（降噪開著時）要變小，ㄘㄙ不動
+rng_ = np.random.default_rng(5)
+hp6 = butter(4, 7000, "hp", fs=SR, output="sos")
+hiss_ = sosfilt(hp6, rng_.standard_normal(SR * 3)).astype(np.float32)
+ooh_, aah_ = [sosfilt(butter(8, c_, "lp", fs=SR, output="sos"), voice(62, 3.0, form=f_)).astype(np.float32) for c_, f_ in ((2200, (350, 750, 1600)), (6000, (800, 1300, 2900)))]
+v_, aah_ = [q_ / np.sqrt((q_ ** 2).mean()) * 0.1 for q_ in (ooh_, aah_)]
+soft_ = hiss_ / np.sqrt((hiss_ ** 2).mean()) * 0.1 * 10 ** (-32 / 20)
+gate_s = np.zeros(SR * 3, np.float32)
+for k_ in range(3):
+    gate_s[int(SR * (0.8 + k_ * .7)):int(SR * (0.92 + k_ * .7))] = 1
+sss_ = hiss_ / np.sqrt((hiss_ ** 2).mean()) * 0.08 * gate_s
+mix_ = (v_ + soft_ + sss_).astype(np.float32)
+h_ = lambda o: sosfilt(hp6, o)
+o0, o1 = run(mix_, 480, gate=0.0), run(mix_, 480, gate=1.0)
+lag_ = np.arange(len(mix_))
+quiet_ = (np.roll(gate_s, 900) == 0) & (np.roll(gate_s, -900) == 0) & (lag_ > SR * .5) & (np.roll(gate_s, 3000) == 0)
+s_on = (np.roll(gate_s, 1500) == 1) & (np.roll(gate_s, 0) == 1)
+d_q, d_s = dB(h_(o1)[quiet_], h_(o0)[quiet_]), dB(h_(o1)[s_on], h_(o0)[s_on])
+a0_, a1_ = run((aah_ + soft_).astype(np.float32), 480, gate=0.0), run((aah_ + soft_).astype(np.float32), 480, gate=1.0)
+d_a = dB(h_(a1_)[SR:], h_(a0_)[SR:])
+check("降噪開著：唱「嗚」這種悶的音（沙沙聲最明顯），高音雜聲少 6 dB 以上；ㄘㄙ不動", d_q < -6 and abs(d_s) < 0.8, "雜聲 %.1f dB、ㄘㄙ %.1f dB" % (d_q, d_s))
+check("降噪開著：唱「啊」這種亮的音只收一點點，不會變悶", -5 < d_a < -0.8, "%.1f dB" % d_a)
+lo6 = butter(4, 3000, "lp", fs=SR, output="sos")
+check("降噪開著：人聲本體不變", abs(dB(sosfilt(lo6, o1)[SR:], sosfilt(lo6, o0)[SR:])) < 0.1)
+d1, d4 = run(mix_, 128, deess=1.0), run(mix_, 480, deess=1.0)
+n_ = min(len(d1), len(d4))
+check("去齒音：跟一次處理多少無關（以前一塊 10 毫秒跳一次，每個ㄘㄙ頭尾都沙一下）", dB((d1[:n_] - d4[:n_])[SR // 2:], d1[SR // 2:n_]) < -60, "差 %.0f dB" % dB((d1[:n_] - d4[:n_])[SR // 2:], d1[SR // 2:n_]))
+r_s = dB(h_(d4)[s_on], h_(o0)[s_on])
+check("去齒音：ㄘㄙ有壓下來、母音不動", r_s < -5 and abs(dB(sosfilt(lo6, d4)[quiet_], sosfilt(lo6, o0)[quiet_])) < 0.3, "ㄘㄙ %.1f dB" % r_s)
+nh0, nh1 = run((voice(62, 2.0) * np.r_[np.ones(SR), np.full(SR, .15)] + soft_[:SR * 2]).astype(np.float32), 128), run((voice(62, 2.0) * np.r_[np.ones(SR), np.full(SR, .15)] + soft_[:SR * 2]).astype(np.float32), 128, gq_near=1.0)
+z_ = slice(int(SR * 1.4), int(SR * 1.9))
+check("貼耳：拉近的是聲音本體，沙沙的高音不會跟著變大", dB(sosfilt(lo6, nh1)[z_], sosfilt(lo6, nh0)[z_]) > 3 and dB(h_(nh1)[z_], h_(nh0)[z_]) < dB(sosfilt(lo6, nh1)[z_], sosfilt(lo6, nh0)[z_]) - 2,
+      "本體 %+.1f dB、高音 %+.1f dB" % (dB(sosfilt(lo6, nh1)[z_], sosfilt(lo6, nh0)[z_]), dB(h_(nh1)[z_], h_(nh0)[z_])))
+
 print("\n全部通過" if not fails else "\n%d 項失敗" % fails)
 sys.exit(1 if fails else 0)

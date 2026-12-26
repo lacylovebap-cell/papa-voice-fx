@@ -1,4 +1,5 @@
 """畫面＋C++ 底層引擎：真的開始處理（空裝置＋測試音），確認畫面上的波形、音高、延遲都有更新。"""
+import json
 import os
 import sys
 import time
@@ -105,6 +106,11 @@ import json as _js
 _sf = os.path.join(app.data_dir(), "status.json")
 _st = _js.load(open(_sf, encoding="utf-8")) if os.path.exists(_sf) else {}
 check("實際開成什麼模式會記在 status.json", "mic_exclusive" in _st and _st.get("latency_ms", 0) > 0 and "mode" in _st, str(_st)[:200])
+check("status.json 每分鐘記一行順不順（補幾次、斷幾次），最多留 3 小時", _st.get("health", {}).get("headphone", {}).get("broke", -1) >= 0 and len(_st.get("log", [])) == 1 and len(_st["log"][0]) == 14, str(_st.get("log"))[:200])
+for _k in range(200):
+    a._status_t = 0; a._write_status(a.eng)
+_st = json.load(open(_sf, encoding="utf-8"))
+check("status.json 不會越長越大", len(_st["log"]) == 180 and os.path.getsize(_sf) < 40000, str(os.path.getsize(_sf)))
 for t in a.takes:
     t["saved"] = True
 a.on_close()

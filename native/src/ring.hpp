@@ -138,7 +138,9 @@ struct Ring {
         const size_t C = (size_t)ch;
         auto ix = [&](size_t i, size_t c) { return ((i + cap) % cap) * C + c; };
         float gap[8] = {0};
+        if (L < 8) return 0;
         for (size_t c = 0; c < C && c < 8; c++) gap[c] = B[ix(p - 1, c)] - B[ix(p + cap - 1 - L, c)];
+        for (size_t i = 4; i > 0; i--) for (size_t c = 0; c < C; c++) B[ix(r + cap - L - i, c)] = B[ix(r + cap - i, c)];   // 內插會用到前面幾個：也要是剛剛播的那幾個
         for (size_t i = 0; i + (size_t)T < n; i++) for (size_t c = 0; c < C; c++) B[ix(r + cap - L + i, c)] = B[ix(r + i, c)];
         for (int i = 0; i < T; i++) {
             const float a = ease(i, T);
@@ -158,6 +160,7 @@ struct Ring {
         if (l1 < l0) return 0;
         const size_t L = (size_t)best_lag(r, +1, l0, l1);
         if (sure > 0 && like < sure) return 0;
+        for (size_t i = 1; i <= 4; i++) { const float* o = fr(r + cap - i); float* d = fr(r + cap + L - i); for (int c = 0; c < ch; c++) d[c] = o[c]; }
         for (int i = 0; i < XF; i++) {
             const float a = ease(i, XF);
             float *o = fr(r + (size_t)i), *d = fr(r + L + (size_t)i);

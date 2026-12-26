@@ -248,6 +248,33 @@ check("同一張聲卡判斷：G3 麥克風＋Realtek 喇叭＝不同張", not s
 check("沒有處理錯誤", ne.LIB is not None and e._st()[12] == 0)
 e.stop()
 check("停止後不再運作", ne.LIB.papa_running() == 0)
+# 唱很久：兩張聲卡各走各的，Windows 偶爾卡一下（平均每 25 秒 1～4 毫秒、每 4 分鐘 6～18 毫秒），連續 2 小時
+for _ml in (0.0, 1.0):
+    _bad = []
+    for _s in range(4):
+        _o = (ctypes.c_double * 6)()
+        ne.LIB.papa_test_ring_long(120.0, _ml, _s, _o)
+        if _o[0] or _o[2] > 0.5 or _o[3] > 2.0 or _o[1] > 25:
+            _bad.append([round(v, 1) for v in _o])
+    check("連續直播 2 小時（耳機延遲拉桿 %.0f）：沒有空洞、補的地方波形接得起來（不會啵）" % _ml, not _bad, "斷 %d、補 %d 次，最長無聲 %.1f ms，突變 %.1f 倍，平均緩衝 %.1f ms %s" % (_o[0], _o[1], _o[2], _o[3], _o[4], _bad))
+# 防破音：音量平滑地降、左右一起、永遠不超過上限；不太大聲時原封不動（只晚 1.3 毫秒）
+_FP = ctypes.POINTER(ctypes.c_float)
+def _lim(l, r=None, blk=480):
+    a = np.array(l, np.float32); b = None if r is None else np.array(r, np.float32)
+    ne.LIB.papa_test_limiter(a.ctypes.data_as(_FP), None if b is None else b.ctypes.data_as(_FP), len(a), blk)
+    return a if b is None else (a, b)
+_x = np.concatenate([np.full(9600, 0.5), np.full(4800, 1.8), np.full(48000, 0.5)]).astype(np.float32)
+_g = _lim(_x)[64:] / _x[:-64]
+check("防破音：不會一塊一塊跳（以前一個取樣就掉 5 dB，那就是沙沙聲）", float(np.abs(np.diff(_g)).max()) < 0.02 and abs(float(_lim(_x).max()) - 0.89) < 1e-4, "每個取樣最多變 %.3f" % float(np.abs(np.diff(_g)).max()))
+check("防破音：大聲過後慢慢放回來", _g[14400 + 1000] < 0.6 and _g[-1] > 0.99, "%.2f → %.2f" % (_g[15400], _g[-1]))
+_t = np.arange(48000) / 48000
+_l, _r = 1.5 * np.sin(2 * np.pi * 220 * _t), 0.4 * np.sin(2 * np.pi * 330 * _t)
+_a, _b = _lim(_l, _r)
+_gl = np.abs(_a[24064:40064]).max() / 1.5; _gr = np.abs(_b[24064:40064]).max() / 0.4
+check("防破音：左右用同一個音量、都不超過上限", abs(_gl - _gr) < 0.01 and max(np.abs(_a).max(), np.abs(_b).max()) <= 0.8901, "%.3f %.3f" % (_gl, _gr))
+_q = (0.5 * np.sin(2 * np.pi * 300 * _t)).astype(np.float32)
+check("防破音：不太大聲時完全不動", float(np.abs(_lim(_q)[64:] - _q[:-64]).max()) == 0.0)
+check("防破音：一次處理多少都一樣", float(np.abs(_lim(_x, blk=128) - _lim(_x, blk=480)).max()) < 1e-6)
 # 完全安靜很久之後（例如降噪全關住、休息時），處理不能突然變很吃電腦（以前混響尾巴掉進「極小數字」會慢 7 倍 → 啵）
 import native_fx as _nf
 _h = _nf.LIB.papa_fx_create(48000.0, 15.0)

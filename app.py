@@ -1064,7 +1064,7 @@ class App:
                                    justify="left", padx=0, pady=0, highlightthickness=0)
         self.btn_locks.pack(side="left", fill="x", expand=True)
         self.lock_box = lk = tk.Frame(plc, bg=C_CARD)
-        tips = {"deess": "把刺耳的「斯、嘶」聲壓下去", "gate": "沒出聲時把細細沙沙的小雜音壓掉（0＝不處理；出聲時不影響、不增加延遲）",
+        tips = {"deess": "把刺耳的「斯、嘶」聲壓下去", "gate": "沒出聲時把小雜音壓掉；唱歌、講話時把很小聲的高音沙沙也收小，ㄘㄙ不動（0＝不處理，不增加延遲）",
                 "duck": "唱歌時伴奏自動讓開一點，人聲更貼合"}
         for n, (k, var, name) in enumerate((("deess", self.deess, "去齒音"), ("gate", self.gate, "降噪"),
                                             ("duck", self.polish["duck"], "避讓"))):
@@ -2530,23 +2530,43 @@ class App:
         return "Windows 給的：" + "｜".join(parts) + ("　" + hint if hint else "")
 
     def _write_status(self, e):
-        """開始 8 秒後把「實際開成什麼模式」寫進設定資料夾的 status.json（只留最近一次，沒有錄音、沒有密碼），之後查問題不用截圖。"""
+        """開始 8 秒後把「實際開成什麼模式」寫進設定資料夾的 status.json；之後每分鐘記一行聲音順不順（只留最近 3 小時）。
+        查「啵」「沙沙」不用再猜、不用截圖。沒有錄音、沒有密碼。"""
         import time
-        t0 = getattr(self, "_started_at", 0)
-        if getattr(self, "_status_for", None) == t0 or time.time() - t0 < 8:
+        now, t0 = time.time(), getattr(self, "_started_at", 0)
+        if now - t0 < 8:
             return
-        self._status_for = t0
+        first = getattr(self, "_status_for", None) != t0
+        if not first and now - self._status_t < 60:
+            return
+        if first:
+            self._status_for, self._status_log = t0, []
+        self._status_t = now
         try:
             ml = getattr(e, "mon_latency_ms", None)
             d = dict(time=datetime.datetime.now().isoformat(timespec="seconds"), version=updater.VERSION,
+                     started=datetime.datetime.fromtimestamp(t0).isoformat(timespec="seconds") if t0 else "",
                      mic=self.dev_in.get(), headphone=self.dev_mon.get(), stream=self.dev_out.get(), backing=self.dev_bgm.get(),
                      separate=bool(getattr(e, "separate", False)), mic_exclusive_wanted=bool(self.in_excl.get()),
                      mic_exclusive=bool(getattr(e, "in_exclusive", False)), exclusive_errors=list(getattr(e, "excl_errors", ())),
                      windows_says=getattr(e, "excl_probe", None), timing=getattr(e, "dev_timing", None),
                      latency_ms=round(float(e.latency_ms if ml is None else ml), 1), pops=int(getattr(e, "mon_underruns", 0)),
                      monlat=float(self.g_monlat.get()), mode=self._devmode_text(e))
-            with open(os.path.join(data_dir(), "status.json"), "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=1)
+            if hasattr(e, "health"):
+                h = e.health()
+                d["health"] = h
+                self._status_log.append([datetime.datetime.now().strftime("%H:%M")] + [h[k][q] for k in ("headphone", "stream", "backing") for q in ("patched", "broke")]
+                                        + [h["mic_peak"], h["mic_floor_db"], h["limit_stream_db"], h["limit_headphone_db"], d["latency_ms"], self.active_preset or "", self._style_now or ""])
+                del self._status_log[:-180]
+                d["log_columns"] = "時間, 耳機補/斷, 直播補/斷, 伴奏補/斷（累計）, 麥克風最大, 底噪dB, 防破音最多壓dB 直播/耳機, 延遲ms, 效果, 一鍵"
+                d["log"] = self._status_log
+            p = os.path.join(data_dir(), "status.json")
+            t = json.dumps({k: v for k, v in d.items() if k != "log"}, ensure_ascii=False, indent=1)
+            if "log" in d:                     # 一分鐘一行，好讀
+                t = t[:-2] + ',\n "log": [\n  ' + ",\n  ".join(json.dumps(r, ensure_ascii=False) for r in d["log"]) + "\n ]\n}"
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                f.write(t)
+            os.replace(p + ".tmp", p)
         except Exception:
             log_error(traceback.format_exc())
 

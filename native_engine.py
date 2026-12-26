@@ -63,6 +63,9 @@ LIB.papa_test_ring_tone.restype = _I
 LIB.papa_test_ring_fill.argtypes = [_I, _I, _D, _D, _D, _D, ctypes.POINTER(ctypes.c_long)]
 LIB.papa_test_ring_fill.restype = _D
 LIB.papa_test_ring_soft.restype = ctypes.c_long
+LIB.papa_test_ring_long.argtypes = [_D, _D, _I, ctypes.POINTER(_D)]
+LIB.papa_test_limiter.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float), _I, _I]
+LIB.papa_health.argtypes = [ctypes.POINTER(_D)]
 LIB.papa_test_same_card.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
 LIB.papa_test_same_card.restype = _I
 LIB.papa_test_excl_format.argtypes = [_I, _I, _I, _I, _I, _I, ctypes.POINTER(_I)]
@@ -223,6 +226,15 @@ class Engine:
     @property
     def mon_underruns(self):
         return int(self._st()[22])
+
+    def health(self):
+        """查問題用：三條緩衝補了幾次、斷幾次…（見 papa_health）。每次呼叫，「最大」那幾項重新算。"""
+        a = (_D * 16)()
+        LIB.papa_health(a)
+        h = {n: dict(patched=int(a[i]), broke=int(a[i + 1]), extra_ms=round(a[i + 2], 1), worst_ms=round(a[i + 3], 1))
+             for n, i in (("headphone", 0), ("stream", 4), ("backing", 8))}
+        h.update(mic_peak=round(a[12], 3), limit_stream_db=round(a[13], 1), limit_headphone_db=round(a[14], 1), mic_floor_db=round(a[15], 0))
+        return h
 
     def set_engine(self, k, v):
         """引擎自己的設定（例如耳機獨佔），下次開始時生效。"""
