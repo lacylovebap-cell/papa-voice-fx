@@ -213,34 +213,36 @@ struct Near {
     }
 };
 
-// 去沙沙（跟著「降噪」）：很小聲的高音＝氣音、雜訊，母音和換氣時再壓低一點；ㄘㄙ、唱得亮的地方高音本來就大聲，不動。
-// 只看高音比「她平常的音量」小多少，不看未來的聲音，所以不增加延遲。打開 1.5 毫秒、關上 35 毫秒（字頭不會變鈍）。
+// 去沙沙（跟著「降噪」）：母音、換氣時 7 kHz 以上幾乎都是氣音的沙沙（12/26 怕怕錄音量過：跟聲音的週期對不起來），不是聲音本身。
+// 清晰度、透亮、空氣感會把它一起推大 5～8 dB，這裡在推完之後收回來，大約回到原聲的樣子；ㄘㄙ的高音本來就大聲，不動。
+// 不看未來的聲音，所以不增加延遲。打開 1.5 毫秒、關上 15 毫秒（字頭不會變鈍）。
 struct DeHiss {
     double sr, e = 0, att = 0, A = 1, dA = 0, c1 = 0, c2 = 0, w0;
-    Biquad hp;
+    Biquad hp, hp2;                                                 // 只量 7 kHz 以上（四階），聲音本身的亮度才不會被當成高音雜聲
     LevelAvg avg;
     double ku, kd, so = 0, sc = 0;
     int ph = 0;
     static const int STEP = 16;
-    explicit DeHiss(double s = 48000) : sr(s), hp(BQ_HP, 6000, s, 0, 0.707) {
+    explicit DeHiss(double s = 48000) : sr(s), hp(BQ_HP, 7000, s, 0, 0.541), hp2(BQ_HP, 7000, s, 0, 1.307) {
         w0 = std::tan(PI * 6500.0 / sr);
         ku = 1 - std::exp(-1 / (0.002 * sr)); kd = 1 - std::exp(-1 / (0.012 * sr));
-        so = 1 - std::exp(-(double)STEP / (0.0015 * sr)); sc = 1 - std::exp(-(double)STEP / (0.035 * sr));
+        so = 1 - std::exp(-(double)STEP / (0.0015 * sr)); sc = 1 - std::exp(-(double)STEP / (0.015 * sr));
         kl = 1 - std::exp(-(double)STEP / (0.020 * sr));
     }
     void process(double* y, int n, double amt) {
         if (amt <= 0.001 && att < 1e-3) { att = 0; A = 1; dA = 0; c1 = c2 = 0; return; }
         const double K = 1.0 / 0.707;
         for (int i = 0; i < n; i++) {
-            const double x = y[i], h = hp.tick(x), q = h * h;
+            const double x = y[i], h = hp2.tick(hp.tick(x)), q = h * h;
             e += (q - e) * (q > e ? ku : kd);
             acc += x * x;
             if (++ph == STEP) {
                 ph = 0;
                 lv += (acc / STEP - lv) * kl; acc = 0;
                 avg.feed(10 * std::log10(lv + 1e-12), STEP / sr);
-                const double below = avg.db - 15.0 - 10 * std::log10(e + 1e-13);       // 高音比門檻小幾 dB
-                const double want = std::max(0.0, std::min(9.0, below * 0.8)) * std::max(0.0, std::min(1.0, amt));
+                // 高音比聲音小多少（跟平常音量、現在音量比，取大的）。小 18 dB 以上＝母音、換氣裡的沙沙，小越多收越多；ㄘㄙ不到 18 dB，完全不動
+                const double below = std::max(avg.db, 10 * std::log10(lv + 1e-12)) - 18.0 - 10 * std::log10(e + 1e-13);
+                const double want = std::max(0.0, std::min(14.0, below)) * std::max(0.0, std::min(1.0, amt));
                 att += (want - att) * (want < att ? so : sc);
                 dA = (std::pow(10.0, -att / 40) - A) / STEP;
             }
