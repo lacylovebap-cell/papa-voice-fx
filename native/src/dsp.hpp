@@ -848,56 +848,84 @@ struct MetalComb {
 };
 
 // ---------------------------------------------------------------- 去齒音
+// 齒音壓多少跟著聲音一點一點變（每 8 個取樣算一次、中間補平）。
+// 以前是一塊 10 毫秒算一次，高音整塊直接跳 5～12 dB，每個ㄘㄙ的頭尾都會「沙」一下。
 struct DeEsser {
-    Biquad hp1, hp2, shelf; double g = 1.0, reduced = 0;
-    std::vector<double> tmp;
-    DeEsser(double sr = 48000) : hp1(BQ_HP, 5000, sr, 0, 0.7), hp2(BQ_HP, 5000, sr, 0, 0.7), shelf(BQ_HIGHSHELF, 4500, sr, 0.0) {}
+    double sr, s = 0, t = 0, gdb = 0, A = 1, c1 = 0, c2 = 0, reduced = 0;
+    Biquad hp1, hp2;
+    double ks, kt, ka, kr, w0;
+    int ph = 0;
+    explicit DeEsser(double sr_ = 48000) : sr(sr_), hp1(BQ_HP, 5000, sr_, 0, 0.7), hp2(BQ_HP, 5000, sr_, 0, 0.7) {
+        ks = 1 - std::exp(-1 / (0.003 * sr)); kt = 1 - std::exp(-1 / (0.006 * sr));
+        ka = 1 - std::exp(-8 / (0.0015 * sr)); kr = 1 - std::exp(-8 / (0.020 * sr));
+        w0 = std::tan(PI * 4500.0 / sr);
+    }
     void process(double* y, int n, double amt) {
-        if ((int)tmp.size() < n) tmp.resize(n);
-        double s = 0, t = 0;
+        reduced = 0;
+        if (amt <= 0.001 && gdb > -0.01) { gdb = 0; A = 1; c1 = c2 = 0; s = t = 0; return; }      // 沒開：原封不動
+        const double thr = -6.0 - 8.0 * amt, K = 1.0 / 0.707;
+        double dA = 0;
         for (int i = 0; i < n; i++) {
-            double hb = hp2.tick(hp1.tick(y[i]));
-            s += hb * hb; t += y[i] * y[i];
+            const double x = y[i], hb = hp2.tick(hp1.tick(x));
+            s += (hb * hb - s) * ks; t += (x * x - t) * kt;
+            if (ph == 0) {
+                const double rel = 10 * std::log10((s + 1e-13) / (t + 1e-12));
+                const double ex = amt > 0.001 && t > 1e-9 ? std::max(0.0, rel - thr) : 0.0;
+                const double want = ex > 0 ? -std::min(14.0 * amt + 2.0, ex * (0.6 + 0.4 * amt)) : 0.0;
+                gdb += (want - gdb) * (want < gdb ? ka : kr);
+                if (gdb > -1e-4) gdb = 0;
+                dA = (std::pow(10.0, gdb / 40) - A) / 8;
+                reduced = std::max(reduced, -gdb);
+            }
+            if (++ph == 8) ph = 0;
+            A += dA;
+            // 高頻搁架（狀態變數濾波器：邊唱邊改也不會有接縫）
+            const double g = w0 * std::sqrt(A), a1 = 1 / (1 + g * (g + K)), a2 = g * a1, a3 = g * a2;
+            const double v3 = x - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3;
+            c1 = 2 * v1 - c1; c2 = 2 * v2 - c2;
+            y[i] = A * A * x + K * (1 - A) * A * v1 + (1 - A * A) * v2;
         }
-        if (amt <= 0.001 && g > 0.995) { g = 1.0; reduced = 0; shelf.set_gain(0.0); return; }
-        s = std::sqrt(s / n) + 1e-9; t = std::sqrt(t / n) + 1e-9;
-        double rel = 20 * std::log10(s / t);
-        double thr = -6.0 - 8.0 * amt;
-        double excess = amt > 0.001 ? std::max(0.0, rel - thr) : 0.0;
-        double gdb = excess > 0 ? -std::min(14.0 * amt + 2.0, excess * (0.6 + 0.4 * amt)) : 0.0;
-        double want = std::pow(10.0, gdb / 20);
-        double blocks = n / REF_BLOCK;
-        double g_end = want < g ? want : g + (want - g) * (1 - std::pow(0.7, blocks));
-        g = g_end;
-        reduced = -20 * std::log10(std::max(g_end, 1e-6));
-        shelf.set_gain(reduced > 0.05 ? -reduced : 0.0);
-        shelf.run(y, n);
     }
 };
 
-// ---------------------------------------------------------------- 限制器
+// ---------------------------------------------------------------- 限制器（防破音）
+// 先看後面 1.3 毫秒：太大聲的地方還沒出去之前，就平滑地把音量降下來，過了再慢慢放回去。左右聲道用同一個音量。
+// 以前是一塊 10 毫秒算一次，變大聲時整塊直接跳下去（一次 5～9 dB），總音量開大、講話大聲時每跳一次就「沙」一聲。
 struct Limiter {
-    double g = 1.0, ceiling = 0.89, rel, reduced = 0;
-    Limiter(double sr = 48000, double c = 0.89, double release = 0.15) : ceiling(c) { rel = std::exp(-1.0 / (release * sr)); }
-    void process(double* x, int n) {
-        if (n <= 0) return;
-        double peak = 0;
-        for (int i = 0; i < n; i++) peak = std::max(peak, std::fabs(x[i]));
-        double want = peak > 1e-9 ? std::min(1.0, ceiling / peak) : 1.0;
-        double g_end = want < g ? want : want + (g - want) * std::pow(rel, n);
-        bool ramp = g_end > g;
-        double g0 = g;
-        g = g_end;
-        reduced = -20 * std::log10(std::max(g_end, 1e-6));
-        const double c = ceiling;
-        for (int i = 0; i < n; i++) {
-            double gi = ramp ? g0 + (g_end - g0) * i / n : g_end;
-            double v = x[i] * gi;
-            double a = std::fabs(v);
-            if (a > c) v = (v > 0 ? 1 : -1) * (c + (1 - c) * std::tanh((a - c) / (1 - c)));
-            x[i] = v;
+    static const int LA = 64;                  // 提早看多少（＝多出來的延遲，1.3 毫秒）
+    static const int HOLD = 384;               // 壓下來之後先停 8 毫秒再放：不會跟著每一個波上上下下（那樣會變粗）
+    static const int W = LA + HOLD, H = LA / 2;
+    double ceiling, krel, reduced = 0, e = 1, s1 = H, s2 = H;
+    std::vector<double> dl, dr, qv, b1, b2;
+    std::vector<long long> qi;
+    int qh = 0, qn = 0, p = 0, pb = 0;
+    long long t = 0;
+    explicit Limiter(double sr = 48000, double c = 0.89, double release = 0.15)
+        : ceiling(c), krel(1 - std::exp(-1.0 / (release * sr))), dl(LA, 0.0), dr(LA, 0.0), qv(W + 1), b1(H, 1.0), b2(H, 1.0), qi(W + 1) {}
+    void process(double* L, double* R, int n) {
+        double lowest = 1;
+        for (int i = 0; i < n; i++, t++) {
+            const double a = R ? std::max(std::fabs(L[i]), std::fabs(R[i])) : std::fabs(L[i]);
+            const double g = a > ceiling ? ceiling / a : 1.0;
+            // 最近 W 個裡最小的（單調佇列，每個取樣只動一兩次）
+            while (qn > 0 && qv[(size_t)((qh + qn - 1) % (W + 1))] >= g) qn--;
+            { const size_t k = (size_t)((qh + qn) % (W + 1)); qv[k] = g; qi[k] = t; qn++; }
+            while (qi[(size_t)qh] <= t - W) { qh = (qh + 1) % (W + 1); qn--; }
+            const double m = qv[(size_t)qh];
+            e = m < e ? m : e + (m - e) * krel;
+            if (e > 0.999999) e = 1.0;
+            // 兩次平均＝平滑的斜坡，太大聲的那個點出去的時候剛好降到位
+            s1 += e - b1[(size_t)pb]; b1[(size_t)pb] = e; const double m1 = s1 / H;
+            s2 += m1 - b2[(size_t)pb]; b2[(size_t)pb] = m1; const double gain = std::min(1.0, s2 / H);
+            pb = (pb + 1) % H;
+            lowest = std::min(lowest, gain);
+            const double xl = dl[(size_t)p]; dl[(size_t)p] = L[i]; L[i] = std::max(-1.0, std::min(1.0, xl * gain));
+            if (R) { const double xr = dr[(size_t)p]; dr[(size_t)p] = R[i]; R[i] = std::max(-1.0, std::min(1.0, xr * gain)); }
+            p = (p + 1) % LA;
         }
+        reduced = -20 * std::log10(std::max(lowest, 1e-6));
     }
+    void process(double* x, int n) { process(x, nullptr, n); }
 };
 
 // ---------------------------------------------------------------- 聲線
@@ -991,6 +1019,7 @@ struct VoiceFx {
     Doubler doubler;
     Leveler leveler;
     NoiseGate gate;
+    DeHiss dehiss;
     DeHum dehum;
     Tone tone;
     FormulaComp tcomp;                    // 流行、說唱：照圖上數字的壓縮
@@ -1004,7 +1033,7 @@ struct VoiceFx {
     std::vector<double> t1, t2;
 
     VoiceFx(double s = 48000, double window_ms = 21.0)
-        : sr(s), tuner(s, window_ms), electro(s), deesser(s), metal(s), doubler(s), leveler(s), gate(s), dehum(s), tone(s), tcomp(s), warm(s),
+        : sr(s), tuner(s, window_ms), electro(s), deesser(s), metal(s), doubler(s), leveler(s), gate(s), dehiss(s), dehum(s), tone(s), tcomp(s), warm(s),
           gq_hp(BQ_HP, 40, s, 0, 0.707), sib(s), grain(s), near_(s), silk(s), bloom(s) {
         for (int k = 1; k < NGOLD; k++) gq[k] = Biquad(GOLD[k].kind, GOLD[k].f, s, 0.0, GOLD[k].q);
         clar[0] = Biquad(BQ_PEAKING, 250, s, 0.0, 1.0); clar[1] = Biquad(BQ_PEAKING, 5000, s, 0.0, 1.0); clar[2] = Biquad(BQ_HIGHSHELF, 9000, s, 0.0);
@@ -1150,6 +1179,7 @@ struct VoiceFx {
         warm.process(y, n, p.warm);
         run_gold(y, n);
         for (auto& b : clar) b.run(y, n);
+        dehiss.process(y, n, p.gate);  // 去沙沙：高音調亮之後，把母音、換氣裡很小聲的高音雜聲壓低
         deesser.process(y, n, p.deess);
         comp.process(y, n);
         leveler.process(y, n, p.loud);

@@ -187,16 +187,17 @@ struct Grain {
 // 貼耳：小聲的尾音、氣音自動拉近一點（大聲的地方不動），聽起來像靠在耳邊。太小聲（只剩雜音）不會拉
 struct Near {
     static const int STEP = 16;
-    double sr, e = 0, lv = 1e-9, up = 0, g = 1, dg = 0; int c = 0;
+    double sr, e = 0, lv = 1e-9, up = 0, g = 1, dg = 0, lp = 0, ka; int c = 0;
     LevelAvg avg;
-    explicit Near(double s = 48000) : sr(s) {}
+    explicit Near(double s = 48000) : sr(s), ka(1 - std::exp(-2 * PI * 3500.0 / s)) {}
     void process(double* y, int n, double amt) {
         if (amt < 0.001 && std::fabs(up) < 0.01 && std::fabs(g - 1) < 1e-3) { g = 1; dg = up = 0; return; }
         const double dt = STEP / sr, kr = 1 - std::exp(-dt / 0.005), kl = 1 - std::exp(-dt / 0.020), ku = 1 - std::exp(-dt / 0.060), kd = 1 - std::exp(-dt / 0.005);
         for (int i = 0; i < n; i++) {
-            e += y[i] * y[i];
+            lp += (y[i] - lp) * ka;                                 // 只拉近 3.5 kHz 以下的聲音本體；換氣的沙沙聲不跟著變大
+            e += lp * lp;
             g += dg;
-            y[i] *= g;
+            y[i] += (g - 1) * lp;
             if (++c < STEP) continue;
             c = 0;
             const double x = e / STEP; e = 0;
@@ -210,6 +211,47 @@ struct Near {
             dg = (std::pow(10.0, up / 20) - g) / STEP;
         }
     }
+};
+
+// 去沙沙（跟著「降噪」）：很小聲的高音＝氣音、雜訊，母音和換氣時再壓低一點；ㄘㄙ、唱得亮的地方高音本來就大聲，不動。
+// 只看高音比「她平常的音量」小多少，不看未來的聲音，所以不增加延遲。打開 1.5 毫秒、關上 35 毫秒（字頭不會變鈍）。
+struct DeHiss {
+    double sr, e = 0, att = 0, A = 1, dA = 0, c1 = 0, c2 = 0, w0;
+    Biquad hp;
+    LevelAvg avg;
+    double ku, kd, so = 0, sc = 0;
+    int ph = 0;
+    static const int STEP = 16;
+    explicit DeHiss(double s = 48000) : sr(s), hp(BQ_HP, 6000, s, 0, 0.707) {
+        w0 = std::tan(PI * 6500.0 / sr);
+        ku = 1 - std::exp(-1 / (0.002 * sr)); kd = 1 - std::exp(-1 / (0.012 * sr));
+        so = 1 - std::exp(-(double)STEP / (0.0015 * sr)); sc = 1 - std::exp(-(double)STEP / (0.035 * sr));
+        kl = 1 - std::exp(-(double)STEP / (0.020 * sr));
+    }
+    void process(double* y, int n, double amt) {
+        if (amt <= 0.001 && att < 1e-3) { att = 0; A = 1; dA = 0; c1 = c2 = 0; return; }
+        const double K = 1.0 / 0.707;
+        for (int i = 0; i < n; i++) {
+            const double x = y[i], h = hp.tick(x), q = h * h;
+            e += (q - e) * (q > e ? ku : kd);
+            acc += x * x;
+            if (++ph == STEP) {
+                ph = 0;
+                lv += (acc / STEP - lv) * kl; acc = 0;
+                avg.feed(10 * std::log10(lv + 1e-12), STEP / sr);
+                const double below = avg.db - 15.0 - 10 * std::log10(e + 1e-13);       // 高音比門檻小幾 dB
+                const double want = std::max(0.0, std::min(9.0, below * 0.8)) * std::max(0.0, std::min(1.0, amt));
+                att += (want - att) * (want < att ? so : sc);
+                dA = (std::pow(10.0, -att / 40) - A) / STEP;
+            }
+            A += dA;
+            const double g = w0 * std::sqrt(A), a1 = 1 / (1 + g * (g + K)), a2 = g * a1, a3 = g * a2;
+            const double v3 = x - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3;
+            c1 = 2 * v1 - c1; c2 = 2 * v2 - c2;
+            y[i] = A * A * x + K * (1 - A) * A * v1 + (1 - A * A) * v2;
+        }
+    }
+    double acc = 0, lv = 0, kl;
 };
 
 // 絲滑：把聲音分成 10 段，哪一段突然比平常凸出來（尖、刺、共鳴太重）就輕輕按回去，平常不動
