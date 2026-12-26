@@ -125,6 +125,16 @@ struct Ring {
 
     static inline float ease(int i, int len) { const double t = (double)(i + 1) / (len + 1); return (float)(0.5 - 0.5 * std::cos(3.14159265358979 * t)); }
 
+    // 讀的位置從 from 搬到 to：to 前面那一小段換成「剛剛真的播出去的」，再往前慢慢接回原本的。
+    // 內插會看前面幾個；接著又來不及、要再拿前面的來補時，也不會補到一個看不見的接縫（以前連續補兩次會「嗒」一下）
+    void carry(size_t from, size_t to, size_t h) {
+        const int H = (int)std::min<size_t>(XF + 4, h);
+        for (int i = 1; i <= H; i++) {
+            const float a = i <= 4 ? 1.f : 1.f - ease(i - 5, XF);
+            const float* o = fr(from + cap - (size_t)i); float* d = fr(to + cap - (size_t)i);
+            for (int c = 0; c < ch; c++) d[c] = a * o[c] + (1 - a) * d[c];
+        }
+    }
     // 來不及：把手上的聲音後面接上「剛剛播過、波形最像」的那一段。回傳多了幾個樣本（0＝沒東西可以接）
     size_t extend(size_t need) {
         const size_t h = history();
@@ -133,21 +143,27 @@ struct Ring {
         const int l0 = (int)std::min<size_t>({std::max<size_t>(need, LMIN), (size_t)(LMAX / 2), (size_t)l1});   // 缺很多就分兩次接，每次都有得挑
         const size_t p = r + n;                                    // 手上聲音的結尾
         const size_t L = (size_t)best_lag((p + cap - CMP) % cap, -1, l0, l1);
+        if (L < 8) return 0;
         const int T = n >= 48 ? (int)std::min<size_t>(n, XF) : 0;
         std::vector<float>& B = buf;
         const size_t C = (size_t)ch;
         auto ix = [&](size_t i, size_t c) { return ((i + cap) % cap) * C + c; };
-        float gap[8] = {0};
-        if (L < 8) return 0;
-        for (size_t c = 0; c < C && c < 8; c++) gap[c] = B[ix(p - 1, c)] - B[ix(p + cap - 1 - L, c)];
-        for (size_t i = 4; i > 0; i--) for (size_t c = 0; c < C; c++) B[ix(r + cap - L - i, c)] = B[ix(r + cap - i, c)];   // 內插會用到前面幾個：也要是剛剛播的那幾個
+        float gap[8] = {0}, bend[8] = {0};
+        for (size_t c = 0; c < C && c < 8; c++) {
+            const float a1 = B[ix(p + cap - 1, c)], a2 = B[ix(p + cap - 2, c)], b1 = B[ix(p + cap - 1 - L, c)], b2 = B[ix(p + cap - 2 - L, c)];
+            gap[c] = a1 - b1; bend[c] = (a1 - a2) - (b1 - b2);     // 接縫的高低差、斜率差
+        }
+        carry(r, r + cap - L, h > L ? h - L : 0);
         for (size_t i = 0; i + (size_t)T < n; i++) for (size_t c = 0; c < C; c++) B[ix(r + cap - L + i, c)] = B[ix(r + i, c)];
         for (int i = 0; i < T; i++) {
             const float a = ease(i, T);
             for (size_t c = 0; c < C; c++) { float& d = B[ix(p + cap - (size_t)T - L + (size_t)i, c)]; d = (1 - a) * B[ix(p + cap - (size_t)T + (size_t)i, c)] + a * d; }
         }
-        if (T == 0)                                                // 手上幾乎沒東西：接縫的高低差用 1 ms 慢慢補平
-            for (int i = 0; i < 48; i++) for (size_t c = 0; c < C && c < 8; c++) B[ix(p + cap - L + (size_t)i, c)] += gap[c] * (1.f - ease(i, 48));
+        if (T == 0)                                                // 手上幾乎沒東西：接縫的高低差和斜率差用 2 ms 慢慢補平
+            for (int i = 0; i < 96; i++) {
+                const float u = (float)(i + 1) / 97.f, h0 = (1 + 2 * u) * (1 - u) * (1 - u), h1 = u * (1 - u) * (1 - u) * 97.f;
+                for (size_t c = 0; c < C && c < 8; c++) B[ix(p + cap - L + (size_t)i, c)] += h0 * gap[c] + h1 * bend[c];
+            }
         r = (r + cap - L) % cap; n += L; patched += L; debt += L;
         return L;
     }
@@ -160,12 +176,13 @@ struct Ring {
         if (l1 < l0) return 0;
         const size_t L = (size_t)best_lag(r, +1, l0, l1);
         if (sure > 0 && like < sure) return 0;
-        for (size_t i = 1; i <= 4; i++) { const float* o = fr(r + cap - i); float* d = fr(r + cap + L - i); for (int c = 0; c < ch; c++) d[c] = o[c]; }
-        for (int i = 0; i < XF; i++) {
-            const float a = ease(i, XF);
+        const int T = (int)std::min<size_t>(L, XF);
+        for (int i = 0; i < T; i++) {
+            const float a = ease(i, T);
             float *o = fr(r + (size_t)i), *d = fr(r + L + (size_t)i);
             for (int c = 0; c < ch; c++) d[c] = (1 - a) * o[c] + a * d[c];
         }
+        carry(r, r + L, history());
         r = (r + L) % cap; n -= L;
         return L;
     }

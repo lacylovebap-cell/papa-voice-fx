@@ -1137,16 +1137,24 @@ PAPA_API void papa_rec_done_release(int keep_spare) {
 PAPA_API void papa_test_rec_max(double secs) { Engine& e = E(); e.rec_max = (size_t)(secs * SR); }
 
 // 測試用：模擬連續直播 mins 分鐘（兩張聲卡各走各的時鐘，平均每 25 秒小卡 1～4 毫秒、每 4 分鐘大卡 6～18 毫秒），
-// 輸入是一直唱的長音。o[0] 真的斷幾次、[1] 補幾次、[2] 輸出最長的無聲（毫秒）、[3] 波形最尖的突變是原本的幾倍、[4] 平均緩衝（毫秒）、[5] 後半段補幾次
+// 輸入是一直唱的長音。mon_lat＜0：完全不准多存（每次晚到都要用補的，連續補兩次的接縫也會測到）。o[0] 真的斷幾次、[1] 補幾次、[2] 輸出最長的無聲（毫秒）、[3] 波形最尖的突變是原本的幾倍、[4] 平均緩衝（毫秒）、[5] 後半段補幾次
 PAPA_API void papa_test_ring_long(double mins, double mon_lat, int seed0, double* o) {
     Ring ring(1 << 16, 2);
-    ring.margin = mon_margin(mon_lat); ring.safety = mon_lat; ring.extra_max = mon_lat < 0.5 ? 480 : 1536;
+    const bool tight = mon_lat < 0;
+    mon_lat = std::max(0.0, mon_lat);
+    ring.margin = mon_margin(mon_lat); ring.safety = mon_lat; ring.extra_max = tight ? 0 : mon_lat < 0.5 ? 480 : 1536;
+    std::vector<float> wave(SR);            // 1 秒的長音（有顫音、有泛音），一直循環
+    for (int i = 0; i < SR; i++) {
+        const double t = (double)i / SR, ph = 2 * PI * 220.0 * t + 1.2 * std::sin(2 * PI * 5.0 * t);
+        wave[(size_t)i] = (float)(0.25 * std::sin(ph) + 0.12 * std::sin(2 * ph + 0.4) + 0.08 * std::sin(3 * ph + 1.1) + 0.03 * std::sin(7 * ph));
+    }
+    size_t wi = 0;
     unsigned long long seed = 88172645463325252ULL + (unsigned long long)seed0 * 7919ULL;
     auto rnd = [&]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return (double)(seed % 1000003) / 1000003.0; };
     const int B = 480;
     const double per = (double)B / SR, perr = per * (1 + 60e-6), secs = mins * 60;
     std::vector<float> in(2 * B), out(2 * B);
-    double tw = per, tr = perr + 0.0047, sw = 0, sr_ = 0, ph = 0, acc = 0, jumps = 0, inj = 1e-9, y1 = 0, y2 = 0, x1 = 0, x2 = 0;
+    double tw = per, tr = perr + 0.0047, sw = 0, sr_ = 0, acc = 0, jumps = 0, inj = 1e-9, y1 = 0, y2 = 0, x1 = 0, x2 = 0;
     long kw = 1, kr = 1, cnt = 0, quiet = 0, longest = 0, half = -1;
     auto next = [&](long& k, double p, double off, double& stall, double last) {
         k++;
@@ -1158,8 +1166,7 @@ PAPA_API void papa_test_ring_long(double mins, double mon_lat, int seed0, double
     while (std::min(tw, tr) < secs) {
         if (tw <= tr) {
             for (int i = 0; i < B; i++) {
-                ph += 2 * PI * (220.0 + 6.0 * std::sin(2 * PI * 5.0 * tw)) / SR;
-                const double v = 0.25 * std::sin(ph) + 0.12 * std::sin(2 * ph + 0.4) + 0.08 * std::sin(3 * ph + 1.1) + 0.03 * std::sin(7 * ph);
+                const double v = wave[wi]; if (++wi == wave.size()) wi = 0;
                 if (tw > 1) inj = std::max(inj, std::fabs(v - 2 * x1 + x2));
                 x2 = x1; x1 = v; in[(size_t)(2 * i)] = in[(size_t)(2 * i + 1)] = (float)v;
             }

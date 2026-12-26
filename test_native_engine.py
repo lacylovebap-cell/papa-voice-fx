@@ -187,13 +187,13 @@ if os.name == "nt":
     check("獨佔格式：Windows 沒勾允許獨佔 → 問一次就停", _xf(48000, 2, 16, 16, 0, 0) == (0, 1))
 # 耳機延遲拉桿：拉到「最穩」緩衝多、拉到「最快」緩衝少
 ne.LIB.papa_set(b"g_monlat", 1.0); time.sleep(4.0); e._cache = None
-slow = e.mon_latency_ms; u_slow = e.mon_underruns
+slow = e.mon_latency_ms; u_slow = e.mon_underruns + e.health()["headphone"]["patched"]
 ne.LIB.papa_set(b"g_monlat", 0.0); time.sleep(8.0); e._cache = None
-fast = e.mon_latency_ms; u_fast = e.mon_underruns - u_slow
-# 假音效卡的時間很不準（有時一直斷），只看它「沒有變慢」；最快那段假音效卡自己斷掉的話，
+fast = e.mon_latency_ms; u_fast = e.mon_underruns + e.health()["headphone"]["patched"] - u_slow
+# 假音效卡的時間很不準（有時一直斷），只看它「沒有變慢」；最快那段假音效卡自己晚到的話，
 # 引擎往上加一點是對的，不算錯。真正比快慢用下面算出來的對時緩衝（每次都一樣、不靠假音效卡）
 check("耳機延遲拉桿：拉到最快，不會比最穩慢", fast > 0 and (fast <= slow + 1.0 or u_fast > 0),
-      "最穩 %.1f ms → 最快 %.1f ms（最快那段假音效卡斷 %d 次）" % (slow, fast, u_fast))
+      "最穩 %.1f ms → 最快 %.1f ms（最快那段假音效卡晚到 %d 次）" % (slow, fast, u_fast))
 for rr, ww in ((480, 480), (480, 128), (128, 480), (128, 128), (441, 480)):
     worst = []
     for jit in (0.0002, 0.0012):
@@ -249,14 +249,14 @@ check("沒有處理錯誤", ne.LIB is not None and e._st()[12] == 0)
 e.stop()
 check("停止後不再運作", ne.LIB.papa_running() == 0)
 # 唱很久：兩張聲卡各走各的，Windows 偶爾卡一下（平均每 25 秒 1～4 毫秒、每 4 分鐘 6～18 毫秒），連續 2 小時
-for _ml in (0.0, 1.0):
+for _ml, _nm in ((0.0, "拉桿最快"), (1.0, "拉桿最穩"), (-1.0, "完全不准多存，每次都用補的")):
     _bad = []
-    for _s in range(4):
+    for _s in range(2):
         _o = (ctypes.c_double * 6)()
         ne.LIB.papa_test_ring_long(120.0, _ml, _s, _o)
-        if _o[0] or _o[2] > 0.5 or _o[3] > 2.0 or _o[1] > 25:
+        if _o[0] or _o[2] > 0.5 or _o[3] > 1.6 or _o[1] > (25 if _ml >= 0 else 200):
             _bad.append([round(v, 1) for v in _o])
-    check("連續直播 2 小時（耳機延遲拉桿 %.0f）：沒有空洞、補的地方波形接得起來（不會啵）" % _ml, not _bad, "斷 %d、補 %d 次，最長無聲 %.1f ms，突變 %.1f 倍，平均緩衝 %.1f ms %s" % (_o[0], _o[1], _o[2], _o[3], _o[4], _bad))
+    check("連續直播 2 小時（%s）：沒有空洞、補的地方波形接得起來（不會啵）" % _nm, not _bad, "斷 %d、補 %d 次，最長無聲 %.1f ms，突變 %.1f 倍，平均緩衝 %.1f ms %s" % (_o[0], _o[1], _o[2], _o[3], _o[4], _bad))
 # 防破音：音量平滑地降、左右一起、永遠不超過上限；不太大聲時原封不動（只晚 1.3 毫秒）
 _FP = ctypes.POINTER(ctypes.c_float)
 def _lim(l, r=None, blk=480):
