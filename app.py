@@ -1064,7 +1064,7 @@ class App:
                                    justify="left", padx=0, pady=0, highlightthickness=0)
         self.btn_locks.pack(side="left", fill="x", expand=True)
         self.lock_box = lk = tk.Frame(plc, bg=C_CARD)
-        tips = {"deess": "把刺耳的「斯、嘶」聲壓下去", "gate": "沒出聲時把小雜音壓掉；唱歌、講話時把很小聲的高音沙沙也收小，ㄘㄙ不動（0＝不處理，不增加延遲）",
+        tips = {"deess": "把刺耳的「斯、嘶」聲壓下去", "gate": "沒出聲時把小雜音壓掉；唱歌、講話時把氣音的沙沙聲也收小，ㄘㄙ不動。覺得太乾淨就往左拉一點（0＝不處理，不增加延遲）",
                 "duck": "唱歌時伴奏自動讓開一點，人聲更貼合"}
         for n, (k, var, name) in enumerate((("deess", self.deess, "去齒音"), ("gate", self.gate, "降噪"),
                                             ("duck", self.polish["duck"], "避讓"))):

@@ -224,14 +224,14 @@ struct DeHiss {
     int ph = 0;
     static const int STEP = 16;
     explicit DeHiss(double s = 48000) : sr(s), hp(BQ_HP, 7000, s, 0, 0.541), hp2(BQ_HP, 7000, s, 0, 1.307) {
-        w0 = std::tan(PI * 6500.0 / sr);
+        w0 = std::tan(PI * 7000.0 / sr);
         ku = 1 - std::exp(-1 / (0.002 * sr)); kd = 1 - std::exp(-1 / (0.012 * sr));
         so = 1 - std::exp(-(double)STEP / (0.0015 * sr)); sc = 1 - std::exp(-(double)STEP / (0.015 * sr));
         kl = 1 - std::exp(-(double)STEP / (0.020 * sr));
     }
     void process(double* y, int n, double amt) {
         if (amt <= 0.001 && att < 1e-3) { att = 0; A = 1; dA = 0; c1 = c2 = 0; return; }
-        const double K = 1.0 / 0.707;
+        const double K = 1.0 / 0.9;                                    // 陡一點：3～5 kHz（清晰度）不會跟著被收掉
         for (int i = 0; i < n; i++) {
             const double x = y[i], h = hp2.tick(hp.tick(x)), q = h * h;
             e += (q - e) * (q > e ? ku : kd);
